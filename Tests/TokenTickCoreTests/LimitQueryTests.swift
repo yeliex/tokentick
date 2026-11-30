@@ -152,6 +152,48 @@ struct LimitQueryTests {
         #expect(rows[2].startedAtInferred == 500)
     }
 
+    @Test func usedWindowReplacesIdleBoundaryAfterNaturalReset() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        try store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO usage(source_line,rollout_id,account_id,source,occurred_at,total_tokens) VALUES
+                    (1,'a','a','local',500,25),
+                    (2,'a','a','local',1080,20),
+                    (3,'a','a','local',1150,50);
+                """)
+        }
+        try store.observeWeeklyLimits([
+            snapshot(100,reset:1000,percent:80),snapshot(1010,reset:2000,percent:0),
+            snapshot(1100,reset:2250,percent:0)])
+        #expect(store.currentWeeklyCycleStart(accountID: "a", resetsAt: 2000) == 1010)
+        #expect(store.currentWeeklyCycleStart(accountID: "a", resetsAt: 2250) == nil)
+        try store.observeWeeklyLimits([snapshot(1200,reset:2250,percent:8)])
+        #expect(store.currentWeeklyCycleStart(accountID: "a", resetsAt: 2000) == nil)
+        #expect(store.currentWeeklyCycleStart(accountID: "a", resetsAt: 2250) == 1100)
+        let current = try #require(try store.currentWeeklyLimitUsage(accountID: "a", resetsAt: 2250))
+        #expect(current.totalTokens == 50 && current.requestCount == 1)
+
+        try store.saveCompletedWeeklyCycles(now: Date(timeIntervalSince1970: 2250))
+        let rows = try store.weeklyLimitHistory().rows.sorted { $0.endsAt < $1.endsAt }
+        try #require(rows.count == 2)
+        #expect(rows[0].startedAtInferred == 100 && rows[0].endsAt == 1000 && rows[0].resetKind == "natural")
+        #expect(rows[1].startedAtInferred == 1100 && rows[1].endsAt == 2250 && rows[1].resetKind == "natural")
+        #expect(rows[1].totalTokens == current.totalTokens && rows[1].requestCount == current.requestCount)
+    }
+
+    @Test func laterPositiveEvidenceKeepsAnInitiallyIdleWindow() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        try store.observeWeeklyLimits([
+            snapshot(1010,reset:2000,percent:0),snapshot(1100,reset:2250,percent:0),
+            snapshot(1150,reset:2250,percent:8),snapshot(1200,reset:2000,percent:9)])
+        #expect(store.currentWeeklyCycleStart(accountID: "a", resetsAt: 2000) == 1010)
+        #expect(store.currentWeeklyCycleStart(accountID: "a", resetsAt: 2250) == nil)
+    }
+
     @Test func cycleTotalsUseMessageTimesAndExcludeIdleGaps() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

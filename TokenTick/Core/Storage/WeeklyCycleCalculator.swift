@@ -106,6 +106,9 @@ struct WeeklyCycleCalculator: Sendable {
                 groups.append([reading])
             }
         }
+        func group(for reading: Window) -> [Window]? {
+            groups.first { $0[0].account == reading.account && abs($0[0].reset - reading.reset) <= 60 }
+        }
         var pending: [String: Window] = [:]
         for reading in readings {
             let key = reading.account.map { "account:" + $0 } ?? "unknown"
@@ -121,9 +124,17 @@ struct WeeklyCycleCalculator: Sendable {
                     continue
                 }
                 if reading.last < previous.end {
+                    // Idle deadlines can move before first use. Check the full group in case usage evidence arrives later.
+                    if !previous.window.positive,
+                       group(for: previous.window)?.contains(where: { $0.percent > 0 }) == false,
+                       group(for: reading)?.contains(where: { $0.percent > 0 }) == true {
+                        cycles[index] = Cycle(window: reading, start: reading.last, end: Double(reading.reset))
+                        pending.removeValue(forKey: key)
+                        continue
+                    }
                     if let candidate = pending[key], abs(candidate.reset - reading.reset) <= 60,
                        reading.last > candidate.last {
-                        guard let group = groups.first(where: { $0[0].account == candidate.account && abs($0[0].reset - candidate.reset) <= 60 }),
+                        guard let group = group(for: candidate),
                               group.contains(where: { $0.percent > 0 }), let candidateLast = group.last?.last else { continue }
                         let continued = readings.contains {
                             $0.account == previous.window.account && abs($0.reset - previous.window.reset) <= 60

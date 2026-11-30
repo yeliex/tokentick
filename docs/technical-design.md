@@ -228,7 +228,7 @@ Neither value is priced or inserted into usage/statistics. A new failure or empt
 
 Accept only the main `codex` bucket with a duration of 10,080 minutes. Exclude inherited/fork replay, expired observations, and implausible future boundaries. Merge reset timestamps within 60 seconds of a fixed anchor, not an indefinitely drifting chain of adjacent timestamps.
 
-Order windows by first observation even when source files arrive out of order. A new window after the previous observation but before its planned deadline ends the old cycle early; otherwise the scheduled deadline ends it naturally. Persist completed windows with observed positive usage. Zero-use idle deadline movement must not create repeated cycles.
+Order windows by first observation even when source files arrive out of order. A new window after the previous observation but before its planned deadline ends the old cycle early; otherwise the scheduled deadline ends it naturally. If an idle deadline overlaps a different window for the same account, use the latter window's first observation once it has positive usage and the entire idle group remains at zero. Persist completed windows with observed positive usage.
 
 Minimal last-window summaries reside in parser checkpoints and commit with usage and ended cycles. Restore those before processing new files. These recovery summaries do not establish a current login or replace a live API snapshot.
 
