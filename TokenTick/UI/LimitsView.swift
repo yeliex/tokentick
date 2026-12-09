@@ -305,7 +305,7 @@ private struct WeeklyCycleDetail: View {
                         Text(UsageFormatting.tokens(window?.totalTokens)).font(.title3.weight(.semibold))
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(String(localized: "Subscription estimate")).font(.caption).foregroundStyle(.secondary)
+                        PricingEstimateLabel(title: String(localized: "Subscription estimate")).font(.caption)
                         let estimate = window?.knownAmountNanoUSD ?? window?.amountNanoUSD
                         Text(UsageFormatting.money(estimate)).font(.title3.weight(.semibold))
                         APIAmountNote(estimate: estimate, api: window?.apiKnownAmountNanoUSD)

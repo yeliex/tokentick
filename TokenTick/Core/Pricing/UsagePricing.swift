@@ -1,6 +1,22 @@
 import Foundation
 
 struct UsagePricing {
+    // The subscription waiver was announced at 2026-10-11 23:48 UTC.
+    // https://x.com/thsottiaux/status/2109430894604026039
+    static let solLongContextWaiver: TimeInterval = 1_791_762_480
+
+    // Included usage multipliers that differ from API pricing.
+    // https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual#speed-multipliers
+    static let subscriptionMultipliers: [String: [String: Decimal]] = [
+        "gpt-6-astra": ["fast": 2.5, "ultrafast": 8],
+        "gpt-6-sol": ["fast": 2.5],
+        "gpt-6-luna": ["fast": 2.5],
+        "gpt-6.1-sol": ["fast": 2.5, "ultrafast": 8],
+        "gpt-6.1-terra": ["fast": 2.5],
+        "gpt-6.2-astra": ["ultrafast": 6],
+        "gpt-6.2-sol": ["ultrafast": 6],
+    ]
+
     struct Result {
         let rates: PriceRates
         let isLongContext: Bool?
@@ -11,7 +27,8 @@ struct UsagePricing {
         let amount: Int64?
     }
 
-    static func calculate(tokens: TokenUsage, price: ModelPrice?, applyLongContextRates: Bool = true) throws -> Result {
+    static func calculate(tokens: TokenUsage, price: ModelPrice?, applyLongContextRates: Bool = true,
+                          rateMultiplier: Decimal = 1) throws -> Result {
         let reportedTotal = tokens.inputTokens.addingReportingOverflow(tokens.outputTokens)
         guard tokens.inputTokens >= 0, tokens.outputTokens >= 0, !reportedTotal.overflow,
               reportedTotal.partialValue == tokens.totalTokens else { throw PriceError.invalidUsage }
@@ -31,10 +48,13 @@ struct UsagePricing {
             case .unsupported: nil
             }
         } else { nil }
-        let rates: PriceRates
+        var rates: PriceRates
         if let price, let isLong {
             rates = isLong ? price.long : price.rates
         } else { rates = .unknown }
+        if rateMultiplier != 1 {
+            rates = try rates.scaled(by: rateMultiplier)
+        }
         let input = try amount(tokens: ordinaryInput, rate: rates.input)
         let output = try amount(tokens: tokens.outputTokens, rate: rates.output)
         let read = try amount(tokens: cacheRead, rate: rates.cacheRead)

@@ -62,6 +62,36 @@ struct APIAmountNote: View {
     }
 }
 
+struct PricingEstimateLabel: View {
+    let title: String
+    @State private var showsNotes = false
+
+    var body: some View {
+        let notes = String(localized: """
+            Some Fast and Ultrafast modes use higher subscription multipliers than the API, so the same allowance covers less work.
+
+            Subscription usage has no long-context surcharge from October 12, 2026 onward.
+
+            In testing, GPT-6.2 Astra showed no reduction in subscription allowance usage compared with GPT-6 Astra.
+            """)
+        HStack(spacing: 4) {
+            Text(title)
+            Button { showsNotes.toggle() } label: {
+                Image(systemName: "info.circle")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Pricing notes"))
+            .help(notes)
+            .popover(isPresented: $showsNotes, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(notes)
+                    Link("View docs", destination: URL(string: "https://learn.chatgpt.com/docs/pricing#speed-multipliers")!)
+                }.font(.callout).foregroundStyle(.primary).frame(width: 320, alignment: .leading).padding(16)
+            }
+        }.foregroundStyle(.secondary)
+    }
+}
+
 extension UsageSummary {
     var differingAPIAmount: Int64? { UsageFormatting.differingAPIAmount(knownAmountNanoUSD, apiKnownAmountNanoUSD) }
 }

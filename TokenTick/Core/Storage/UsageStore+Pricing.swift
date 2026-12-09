@@ -15,7 +15,7 @@ public struct RepriceReport: Codable, Sendable {
 
 private struct RepriceCheckpoint: Codable {
     // Increment when pricing or checkpoint formats change to prevent mixing results across versions.
-    static let currentVersion = 9
+    static let currentVersion = 11
     static let key = "reprice_checkpoint"
     let version: Int
     let fromDate: String?
@@ -56,6 +56,12 @@ extension UsageStore {
     func repriceUsage(fromDate: String? = nil, onlyMissing: Bool) throws -> RepriceReport {
         try UsageQuery(fromDate: fromDate).validate()
         return try FileWriteLock(url: databaseURL.appendingPathExtension("write.lock")).withLock {
+            let version = try pool.read { db in
+                try Int.fetchOne(db, sql: "SELECT CAST(value AS INTEGER) FROM app_metadata WHERE key = 'pricing_algorithm'") ?? 0
+            }
+            let refreshSubscriptionMultipliers = onlyMissing && version < 10
+            let refreshSubscriptionContext = onlyMissing && version < 11
+            let subscriptionOverrides = String(decoding: try JSONEncoder().encode(UsagePricing.subscriptionMultipliers), as: UTF8.self)
             var checkpoint = try pool.read { db in
                 let revision = try Self.statisticsRevision(db)
                 let fingerprint = try RepriceCheckpoint.priceFingerprint(db)
@@ -74,8 +80,15 @@ extension UsageStore {
                 let count = try autoreleasepool { try pool.write { db -> Int in
                     let rows = try Row.fetchAll(db, sql: """
                         SELECT * FROM usage WHERE id > ? AND (? IS NULL OR usage_date >= ?)
-                            AND (NOT ? OR amount IS NULL OR api_amount IS NULL) ORDER BY id LIMIT 512
-                        """, arguments: [checkpoint.lastID, fromDate, fromDate, onlyMissing])
+                            AND (NOT ? OR amount IS NULL OR api_amount IS NULL
+                                OR (? AND billing_mode = 'plan' AND (model, COALESCE(pricing_tier, tier)) IN (
+                                    SELECT models.key, tiers.key FROM json_each(?) models, json_each(models.value) tiers
+                                ))
+                                OR (? AND billing_mode = 'plan' AND model = 'gpt-6.1-sol' AND api_is_long_context = 1
+                                    AND COALESCE(occurred_at, unixepoch(usage_date)) < ?))
+                        ORDER BY id LIMIT 512
+                        """, arguments: [checkpoint.lastID, fromDate, fromDate, onlyMissing, refreshSubscriptionMultipliers,
+                                           subscriptionOverrides, refreshSubscriptionContext, UsagePricing.solLongContextWaiver])
                     if rows.isEmpty {
                         try db.execute(sql: "DELETE FROM app_metadata WHERE key = ?", arguments: [RepriceCheckpoint.key])
                         if fromDate == nil {
@@ -89,7 +102,9 @@ extension UsageStore {
                     for row in rows {
                         let id: Int64 = row["id"]
                         checkpoint.lastID = id
-                        let outcome = try Self.priceUsage(row, db: db, onlyMissing: onlyMissing)
+                        let outcome = try Self.priceUsage(row, db: db, onlyMissing: onlyMissing,
+                                                          refreshSubscriptionMultipliers: refreshSubscriptionMultipliers,
+                                                          refreshSubscriptionContext: refreshSubscriptionContext)
                         checkpoint.report.examined += outcome.examined
                         checkpoint.report.changed += outcome.changed
                         checkpoint.report.fullyPriced += outcome.fullyPriced
@@ -114,6 +129,7 @@ extension UsageStore {
     }
 
     static func priceUsage(_ row: Row, db: Database, onlyMissing: Bool = false,
+                           refreshSubscriptionMultipliers: Bool = false, refreshSubscriptionContext: Bool = false,
                            preservingPricingFrom previous: Row? = nil) throws -> RepriceReport {
         var report = RepriceReport()
         let id: Int64 = row["id"]
@@ -122,11 +138,12 @@ extension UsageStore {
         let input: Int64? = row["input_tokens"]
         let output: Int64? = row["output_tokens"]
         let context = try pricingContext(row, db: db)
+        let occurredAt: Double? = row["occurred_at"]
         // Replaying a request can enrich its metadata without changing the basis of its saved price.
         let samePricingBasis = previous.map { old in
             (old["model"] as String?) == model
                 && (old["billing_mode"] as String) == (row["billing_mode"] as String)
-                && (old["occurred_at"] as Double?) == (row["occurred_at"] as Double?)
+                && (old["occurred_at"] as Double?) == occurredAt
                 && ((old["pricing_tier"] as String?) ?? (old["tier"] as String?) ?? "standard") == context.selectedTier
         } ?? false
         if samePricingBasis, (row["amount"] as Int64?) != nil, (row["api_amount"] as Int64?) != nil {
@@ -137,7 +154,17 @@ extension UsageStore {
             report.changed = db.changesCount
             return report
         }
+        let isSubscription = (row["billing_mode"] as String) == "plan"
+        let subscriptionMultiplier = isSubscription ? model.flatMap { UsagePricing.subscriptionMultipliers[$0]?[context.selectedTier] } : nil
+        let date: String? = row["usage_date"]
+        let useHistoricalSolContextRates = isSubscription && model == "gpt-6.1-sol"
+            && (occurredAt ?? date.flatMap { DateParsing.parseTimestamp($0 + "T00:00:00Z")?.timeIntervalSince1970 })
+                .map { $0 < UsagePricing.solLongContextWaiver } == true
         let price = context.price
+        var primaryPrice = price
+        if subscriptionMultiplier != nil, let model, let date {
+            primaryPrice = try modelPrice(db: db, model: model, date: date, occurredAt: occurredAt)
+        }
         var result: UsagePricing.Result?
         var api: UsagePricing.Result?
         if let input, let output {
@@ -148,8 +175,9 @@ extension UsageStore {
             catch PriceError.invalidUsage { report.invalidUsage = 1 }
             catch PriceError.amountOverflow { report.overflow = 1 }
             do {
-                if row["billing_mode"] as String == "plan", api?.isLongContext != false {
-                    result = try UsagePricing.calculate(tokens: tokens, price: price, applyLongContextRates: false)
+                if isSubscription, subscriptionMultiplier != nil || api?.isLongContext != false {
+                    result = try UsagePricing.calculate(tokens: tokens, price: primaryPrice, applyLongContextRates: useHistoricalSolContextRates,
+                                                        rateMultiplier: subscriptionMultiplier ?? 1)
                 } else { result = api }
             } catch PriceError.invalidUsage { report.invalidUsage = 1 }
             catch PriceError.amountOverflow { report.overflow = 1 }
@@ -158,7 +186,7 @@ extension UsageStore {
                        "input_amount", "output_amount", "cache_read_amount", "cache_write_amount", "amount",
                        "api_input_amount", "api_output_amount", "api_cache_read_amount", "api_cache_write_amount", "api_amount", "api_is_long_context"]
         let calculated: [(any DatabaseValueConvertible)?] = [
-            context.selectedTier, context.source, price?.date, context.observedTier, result?.isLongContext,
+            context.selectedTier, context.source, primaryPrice?.date, context.observedTier, result?.isLongContext,
             result?.rates.input.map { NSDecimalNumber(decimal: $0).stringValue },
             result?.rates.output.map { NSDecimalNumber(decimal: $0).stringValue },
             result?.rates.cacheRead.map { NSDecimalNumber(decimal: $0).stringValue },
@@ -172,8 +200,13 @@ extension UsageStore {
             columns.firstIndex(of: column).flatMap { Int64.fromDatabaseValue(values[$0]) }
         }
         if onlyMissing || samePricingBasis {
-            // Historical amounts already shown to the user remain fixed when a new catalog fills gaps.
+            // Keep historical API amounts when the subscription policy changes.
+            let replaceSubscription = (refreshSubscriptionMultipliers && subscriptionMultiplier != nil)
+                || (refreshSubscriptionContext && useHistoricalSolContextRates && result?.isLongContext == true)
+            let subscriptionColumns = componentColumns + ["amount", "price_date", "is_long_context",
+                                                            "input_price", "output_price", "cache_read_price", "cache_write_price"]
             for (index, column) in columns.enumerated() {
+                if replaceSubscription && subscriptionColumns.contains(column) { continue }
                 let existing: DatabaseValue = row[column]
                 if !existing.isNull { values[index] = existing }
             }
@@ -192,8 +225,8 @@ extension UsageStore {
             if report.invalidUsage > 0 { reason = "invalid_usage" }
             else if report.overflow > 0 { reason = "amount_overflow" }
             else if model == nil { reason = "missing_model" }
-            else if price == nil { reason = "no_historical_price" }
-            else if price?.contextRule == .unsupported { reason = "unsupported_context" }
+            else if primaryPrice == nil { reason = "no_historical_price" }
+            else if primaryPrice?.contextRule == .unsupported { reason = "unsupported_context" }
             else if input == nil || output == nil || (row["cache_read_tokens"] as Int64?) == nil || (row["cache_write_tokens"] as Int64?) == nil {
                 reason = "missing_usage_breakdown"
             } else { reason = "missing_component_price" }

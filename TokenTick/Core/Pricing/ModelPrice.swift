@@ -19,6 +19,19 @@ struct PriceRates: Codable, Equatable, Sendable {
         }
         return self
     }
+
+    func scaled(by factor: Decimal) throws -> Self {
+        guard !factor.isNaN, factor >= 0 else { throw PriceError.invalidRate }
+        func multiply(_ rate: Decimal?) throws -> Decimal? {
+            guard var rate else { return nil }
+            var factor = factor
+            var result = Decimal()
+            guard NSDecimalMultiply(&result, &rate, &factor, .bankers) == .noError else { throw PriceError.amountOverflow }
+            return result
+        }
+        return try Self(input: multiply(input), output: multiply(output),
+                        cacheRead: multiply(cacheRead), cacheWrite: multiply(cacheWrite)).validated()
+    }
 }
 
 struct ModelPrice: Codable, Equatable, Sendable {

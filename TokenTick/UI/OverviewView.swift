@@ -72,7 +72,7 @@ struct OverviewView: View {
                             Text(String(localized: "Requests: \(total.records.formatted())")).font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(String(localized: "Estimated cost")).font(.callout).foregroundStyle(.secondary)
+                            PricingEstimateLabel(title: String(localized: "Estimated cost")).font(.callout)
                             Text(UsageFormatting.money(total.knownAmountNanoUSD)).font(.system(size: 34, weight: .semibold))
                                 .monospacedDigit().textSelection(.enabled)
                                 .help(total.unpricedRecords > 0 ? String(localized: "\(UsageFormatting.tokens(total.unpricedTokens)) tokens are not fully priced. Cost includes only known amounts.") : String(localized: "All usage is priced."))

@@ -934,6 +934,39 @@
         }
       }
     },
+    "Pricing notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "计价说明"
+          }
+        }
+      }
+    },
+    "Some Fast and Ultrafast modes use higher subscription multipliers than the API, so the same allowance covers less work.\n\nSubscription usage has no long-context surcharge from October 12, 2026 onward.\n\nIn testing, GPT-6.2 Astra showed no reduction in subscription allowance usage compared with GPT-6 Astra.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分模型的 Fast／Ultrafast 套餐倍率高于 API，同等额度可用量更少。\n\n2026.10.12 后套餐内用量免收长上下文附加费。\n\nGPT-6.2 Astra 的套餐内计费实测相比 GPT-6 Astra 没有降价。"
+          }
+        }
+      }
+    },
+    "View docs": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看文档"
+          }
+        }
+      }
+    },
     "Subscription estimate": {
       "extractionState": "manual",
       "localizations": {

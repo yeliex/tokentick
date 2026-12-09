@@ -160,11 +160,3 @@ private extension SourceJSON {
     var string: String? { if case .string(let value) = self { value } else { nil } }
     var decimal: Decimal? { if case .number(let value) = self { value } else { nil } }
 }
-
-private extension PriceRates {
-    func scaled(by factor: Decimal) throws -> Self {
-        guard factor >= 0, !factor.isNaN else { throw PriceError.invalidRate }
-        return try Self(input: input.map { $0 * factor }, output: output.map { $0 * factor },
-                        cacheRead: cacheRead.map { $0 * factor }, cacheWrite: cacheWrite.map { $0 * factor }).validated()
-    }
-}

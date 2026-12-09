@@ -33,8 +33,8 @@ struct FastEvidenceTests {
         let records = try store.usageRecords().rows
         let chatGPT = records.first { $0.turnID == Self.turn }
         #expect(chatGPT?.billingMode == "plan")
-        #expect(chatGPT?.isLongContext == false && chatGPT?.inputPrice == "20")
-        #expect(chatGPT?.amountNanoUSD == 6_000_000_000)
+        #expect(chatGPT?.isLongContext == false && chatGPT?.inputPrice == "25")
+        #expect(chatGPT?.amountNanoUSD == 7_500_000_000)
         #expect(chatGPT?.apiAmountNanoUSD == 12_000_000_000)
         #expect(records.first { $0.turnID == "other" }?.inputPrice == "40")
         try await trace.write { db in

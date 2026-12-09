@@ -3,7 +3,7 @@ import Testing
 @testable import TokenTickCore
 
 struct UsagePricingTests {
-    @Test func subscriptionAndAPIUseTheSamePublishedFastAndCacheRates() throws {
+    @Test func disablingLongContextUsesTheSelectedTierRates() throws {
         let tokens = TokenUsage(inputTokens: 100, outputTokens: 5, cachedInputTokens: 10, cacheWriteInputTokens: 20,
                                 reasoningOutputTokens: 0, totalTokens: 105)
         let price = Self.price(tier: "fast", rates: PriceRates(input: 23, output: 95, cacheRead: 2, cacheWrite: 25))
@@ -62,6 +62,11 @@ struct UsagePricingTests {
         #expect(result.inputAmount == 2_000_000)
         #expect(result.cacheWriteAmount == nil)
         #expect(result.amount == nil)
+
+        let missingRead = Self.price(rates: PriceRates(input: 10, output: 50, cacheWrite: 0))
+        let freeRead = Self.price(rates: PriceRates(input: 10, output: 50, cacheRead: 0, cacheWrite: 0))
+        #expect(try UsagePricing.calculate(tokens: tokens, price: missingRead, rateMultiplier: 2.5).cacheReadAmount == nil)
+        #expect(try UsagePricing.calculate(tokens: tokens, price: freeRead, rateMultiplier: 2.5).cacheReadAmount == 0)
     }
 
     @Test func decimalPrecisionBankersRoundingAndOverflow() throws {
