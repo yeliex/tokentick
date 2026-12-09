@@ -8,7 +8,7 @@ struct SynchronizationTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
-        try writeLog(root: root, malformed: true)
+        try writeLog(root: root, malformed: true, creator: "local-creator")
         let diagnostics = Mutex<[SynchronizationDiagnostic]>([])
         let report = try await UsageSynchronizer(store: store).synchronize(scope: .local, codexHome: root,
             onDiagnostic: { diagnostic in diagnostics.withLock { $0.append(diagnostic) } })
@@ -93,7 +93,7 @@ struct SynchronizationTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
-        try writeLog(root: root, malformed: false)
+        try writeLog(root: root, malformed: false, creator: "local-creator")
         let executable = root.appendingPathComponent("codex-fixture")
         try """
         #!/bin/sh
@@ -111,7 +111,8 @@ struct SynchronizationTests {
         }
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            if scanned.withLock({ $0 }), FileManager.default.fileExists(atPath: root.appendingPathComponent("api-started").path) { break }
+            if scanned.withLock({ $0 }), FileManager.default.fileExists(atPath: root.appendingPathComponent("api-started").path),
+               try store.tableCounts()["usage"] == 1 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(scanned.withLock { $0 })
@@ -124,6 +125,82 @@ struct SynchronizationTests {
         #expect(try store.tableCounts()["usage"] == 1)
         #expect(try store.lastSynchronizationReport() == nil)
         #expect(diagnostics.withLock { $0.isEmpty })
+    }
+
+    @Test func accountlessLogsUseOneSeparateLookupWhileDailyUsageIsBlocked() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        _ = try store.savePrices(UsagePricingTests.prices(date: date), date: date)
+        let executable = try accountFixture(root: root)
+        try writeLog(root: root, malformed: false)
+        try writeLog(root: root, malformed: false, id: "00000000-0000-0000-0000-000000000008")
+        let blocked = root.appendingPathComponent("block-daily")
+        try Data().write(to: blocked)
+
+        let task = Task {
+            try await UsageSynchronizer(store: store).synchronize(codexHome: root, codexExecutable: executable)
+        }
+        defer { task.cancel() }
+        let dailyStarted = root.appendingPathComponent("daily-started").path
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if FileManager.default.fileExists(atPath: dailyStarted), try store.tableCounts()["usage"] == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(FileManager.default.fileExists(atPath: dailyStarted))
+        #expect(try store.usageRecords().rows.map(\.accountID) == ["account-a", "account-a"])
+        try FileManager.default.removeItem(at: blocked)
+        let report = try await task.value
+        #expect(report.scan?.insertedRequests == 2)
+        #expect(report.api?.accountAvailable == true)
+        let commands = try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8)
+        #expect(commands.components(separatedBy: "account/rateLimits/read").count == 4)
+        #expect(commands.components(separatedBy: "account/usage/read").count == 2)
+        #expect(commands.components(separatedBy: "account/read").count == 3)
+    }
+
+    @Test func knownAccountsAndUnchangedFilesDoNotQuerySourceLogin() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        let executable = try accountFixture(root: root)
+        let synchronizer = UsageSynchronizer(store: store)
+        try writeLog(root: root, malformed: false, creator: "creator")
+        _ = try await synchronizer.synchronize(scope: .local, codexHome: root, codexExecutable: executable)
+        let repeated = try await synchronizer.synchronize(scope: .local, codexHome: root, codexExecutable: executable)
+        #expect(repeated.scan?.unchangedFiles == 1)
+        #expect(try store.usageRecords().rows.map(\.accountID) == ["creator"])
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("rpc").path))
+    }
+
+    @Test func failedAccountLookupIsAttemptedOnceAndDoesNotPreventLaterScans() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        let executable = try accountFixture(root: root)
+        let blocked = root.appendingPathComponent("fail-account")
+        try Data().write(to: blocked)
+        let synchronizer = UsageSynchronizer(store: store)
+        try writeLog(root: root, malformed: false)
+        try writeLog(root: root, malformed: false, id: "00000000-0000-0000-0000-000000000008")
+
+        let first = try await synchronizer.synchronize(scope: .local, codexHome: root, codexExecutable: executable)
+        #expect(first.scan?.insertedRequests == 2)
+        #expect(try store.usageRecords().rows.map(\.accountID) == [nil, nil])
+        let rpc = root.appendingPathComponent("rpc")
+        let firstCommands = try String(contentsOf: rpc, encoding: .utf8)
+        #expect(firstCommands.components(separatedBy: "account/rateLimits/read").count == 2)
+
+        try FileManager.default.removeItem(at: blocked)
+        try writeLog(root: root, malformed: false, id: "00000000-0000-0000-0000-000000000009")
+        let second = try await synchronizer.synchronize(scope: .local, codexHome: root, codexExecutable: executable)
+        #expect(second.scan?.insertedRequests == 1)
+        #expect(second.scan?.unchangedFiles == 2)
+        #expect(try store.usageRecords().rows.compactMap(\.accountID) == ["account-a"])
+        let allCommands = try String(contentsOf: rpc, encoding: .utf8)
+        #expect(allCommands.components(separatedBy: "account/rateLimits/read").count == 3)
     }
 
     @Test func apiFailureIsDistinctFromConfirmedMissingAccount() async throws {
@@ -144,14 +221,43 @@ struct SynchronizationTests {
         #expect(report.api == nil && !report.issues.isEmpty)
     }
 
-    private func writeLog(root: URL, malformed: Bool) throws {
+    private func accountFixture(root: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let executable = root.appendingPathComponent("codex-fixture")
+        try """
+        #!/bin/sh
+        i=0
+        while IFS= read -r line; do
+          case "$line" in
+            *'"method":"initialized"'*) continue ;;
+          esac
+          printf '%s\\n' "$line" >> "$CODEX_HOME/rpc"
+          i=$((i + 1))
+          case "$line" in
+            *'account/rateLimits/read'*)
+              if [ -f "$CODEX_HOME/fail-account" ]; then exit 1; fi
+              value='\(CodexAPITests.limits)' ;;
+            *'account/usage/read'*)
+              touch "$CODEX_HOME/daily-started"
+              while [ -f "$CODEX_HOME/block-daily" ]; do sleep 0.01; done
+              value='\(CodexAPITests.daily)' ;;
+            *) value='{}' ;;
+          esac
+          printf '{"id":%s,"result":%s}\\n' "$i" "$value"
+        done
+        """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        return executable
+    }
+
+    private func writeLog(root: URL, malformed: Bool, creator: String? = nil, id: String = "00000000-0000-0000-0000-000000000007") throws {
         let folder = root.appendingPathComponent("sessions")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let id = "00000000-0000-0000-0000-000000000007"
         let date = Date().formatted(.iso8601)
         let usage = #"{"input_tokens":8,"output_tokens":2,"cached_input_tokens":0,"cache_write_input_tokens":0,"total_tokens":10}"#
-        let text = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"\(id)\"}}\n"
-            + "{\"type\":\"turn_context\",\"payload\":{\"turn_id\":\"turn\",\"model\":\"gpt-6-astra\",\"service_tier\":\"default\"}}\n"
+        let account = creator.map { ",\"creator_account_id\":\"\($0)\"" } ?? ""
+        let text = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"\(id)\"\(account)}}\n"
+            + "{\"type\":\"turn_context\",\"payload\":{\"turn_id\":\"turn-\(id)\",\"model\":\"gpt-6-astra\",\"service_tier\":\"default\"}}\n"
             + "{\"timestamp\":\"\(date)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":\(usage),\"last_token_usage\":\(usage)}}}\n"
             + (malformed ? "{bad-json}\n" : "")
         try text.write(to: folder.appendingPathComponent("rollout-2026-09-09T00-00-00-\(id).jsonl"), atomically: true, encoding: .utf8)

@@ -238,25 +238,102 @@ struct DeviceUsageScannerTests {
         let device = remote ? fixture.device : RemoteDevice.local(root: fixture.root)
         let creatorHeader = header.replacingOccurrences(of: "\"id\":", with: "\"creator_account_id\":\"creator\",\"id\":")
         let source = Source(data: Data((creatorHeader + record(1)).utf8), database: fixture.store.databaseURL)
-        var scanner = UsageScanner(store: fixture.store, device: device, priority: DevicePriority(), accountID: "login")
-        _ = try await scanner.scan(source: source)
+        let scanner = UsageScanner(store: fixture.store, device: device, priority: DevicePriority())
+        _ = try await scanner.scan(source: source, resolveAccount: { try await source.resolveAccount(id: "login") })
         #expect(try fixture.store.usageRecords().rows.map(\.accountID) == ["creator"])
-        scanner.accountID = "other-login"
         await source.append(Data(record(2).utf8))
-        _ = try await scanner.scan(source: source)
+        _ = try await scanner.scan(source: source, resolveAccount: { try await source.resolveAccount(id: "other-login") })
+        #expect(await source.accountQueries == 0)
         #expect(try fixture.store.usageRecords().rows.allSatisfy { $0.accountID == "creator" })
+    }
+
+    @Test(arguments: [false, true])
+    func resolvesSourceLoginOnlyForUnassignedLogs(hasCreator: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let session = hasCreator
+            ? header.replacingOccurrences(of: "\"id\":", with: "\"creator_account_id\":\"creator\",\"id\":")
+            : header
+        let source = Source(data: Data(session.utf8), database: fixture.store.databaseURL)
+        let scanner = UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority())
+        let resolve: UsageScanner.AccountResolver = { try await source.resolveAccount() }
+
+        _ = try await scanner.scan(source: source, resolveAccount: resolve)
+        #expect(await source.accountQueries == 0)
+        await source.append(Data(record(1).utf8))
+        #expect(try await scanner.scan(source: source, resolveAccount: resolve).insertedRequests == 1)
+        #expect(await source.accountQueries == (hasCreator ? 0 : 1))
+
+        #expect(try await scanner.scan(source: source, resolveAccount: resolve).unchangedFiles == 1)
+        await source.append(Data(record(2).utf8))
+        #expect(try await scanner.scan(source: source, resolveAccount: resolve).insertedRequests == 1)
+        #expect(await source.accountQueries == (hasCreator ? 0 : 1))
+        #expect(try fixture.store.usageRecords().rows.allSatisfy { $0.accountID == (hasCreator ? "creator" : "source-login") })
+    }
+
+    @Test func resolvesSourceLoginForLimitOnlyLog() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let limits = """
+        {"timestamp":"2026-09-09T00:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":40,"window_minutes":10080,"resets_at":1789084800}}}}
+
+        """
+        let source = Source(data: Data((header + limits).utf8), database: fixture.store.databaseURL)
+        let scanner = UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority())
+        let report = try await scanner.scan(source: source, resolveAccount: { try await source.resolveAccount() })
+        #expect(report.insertedRequests == 0)
+        #expect(report.currentLimits?.accountID == "source-login")
+        #expect(await source.accountQueries == 1)
+        try fixture.store.saveCompletedWeeklyCycles()
+        #expect(try fixture.store.weeklyLimitHistory().rows.map(\.accountID) == ["source-login"])
+    }
+
+    @Test(arguments: [false, true])
+    func sourceLoginLookupRunsOnceAcrossFiles(timesOut: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let source = Source(data: Data((header + record(1)).utf8), database: fixture.store.databaseURL)
+        let second = (header + record(3))
+            .replacingOccurrences(of: "00000000-0000-0000-0000-000000000001", with: "00000000-0000-0000-0000-000000000002")
+            .replacingOccurrences(of: "turn-1", with: "turn-2")
+        await source.setOlderLog(Data(second.utf8))
+        let scanner = UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority())
+        let report = try await scanner.scan(source: source, resolveAccount: { try await source.resolveAccount(timesOut: timesOut) })
+        #expect(report.insertedRequests == 2 && report.issueCount == 0)
+        #expect(await source.accountQueries == 1)
+        let rows = try fixture.store.usageRecords().rows
+        #expect(rows.allSatisfy { $0.accountID == (timesOut ? nil : "source-login") })
+
+        await source.append(Data(record(2).utf8))
+        let next = try await scanner.scan(source: source, resolveAccount: { try await source.resolveAccount() })
+        #expect(next.insertedRequests == 1 && next.unchangedFiles == 1)
+        #expect(await source.accountQueries == (timesOut ? 2 : 1))
+        #expect(try fixture.store.usageRecords().rows.first { $0.responseID == "response-2" }?.accountID == "source-login")
+    }
+
+    @Test func knownThreadAccountFromAnotherSourceSkipsLoginLookup() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let first = Source(data: Data((header + record(1)).utf8), database: fixture.store.databaseURL)
+        _ = try await UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority())
+            .scan(source: first, resolveAccount: { try await first.resolveAccount(id: "known") })
+        let second = Source(data: Data((header + record(1) + record(2)).utf8), database: fixture.store.databaseURL)
+        _ = try await UsageScanner(store: fixture.store, device: .local(root: fixture.root), priority: DevicePriority())
+            .scan(source: second, resolveAccount: { try await second.resolveAccount(id: "unused") })
+        #expect(await second.accountQueries == 0)
+        #expect(try fixture.store.usageRecords().rows.map(\.accountID) == ["known", "known"])
     }
 
     @Test func creatorFromAnotherCopyOverridesLoginFallback() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let remote = Source(data: Data((header + record(1)).utf8), database: fixture.store.databaseURL)
-        _ = try await UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority(), accountID: "remote-login")
-            .scan(source: remote)
+        _ = try await UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority())
+            .scan(source: remote, resolveAccount: { try await remote.resolveAccount(id: "remote-login") })
         let creatorHeader = header.replacingOccurrences(of: "\"id\":", with: "\"creator_account_id\":\"creator\",\"id\":")
         let local = Source(data: Data((creatorHeader + record(1)).utf8), database: fixture.store.databaseURL)
-        _ = try await UsageScanner(store: fixture.store, device: .local(root: fixture.root), priority: DevicePriority(), accountID: "local-login")
-            .scan(source: local)
+        _ = try await UsageScanner(store: fixture.store, device: .local(root: fixture.root), priority: DevicePriority())
+            .scan(source: local, resolveAccount: { try await local.resolveAccount(id: "local-login") })
         let rows = try fixture.store.usageRecords().rows
         #expect(rows.count == 1)
         #expect(rows.first?.accountID == "creator")
@@ -267,19 +344,17 @@ struct DeviceUsageScannerTests {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let source = Source(data: Data((header + record(1)).utf8), database: fixture.store.databaseURL)
-        var scanner = UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority())
+        let scanner = UsageScanner(store: fixture.store, device: fixture.device, priority: DevicePriority())
         _ = try await scanner.scan(source: source)
         #expect(try fixture.store.usageRecords().rows.first?.accountID == nil)
         try await fixture.store.pool.write { db in
             try db.execute(sql: "UPDATE scan_files SET parser_state_json = json_set(parser_state_json, '$.version', 9)")
         }
-        scanner.accountID = "source-login"
-        let replay = try await scanner.scan(source: source)
+        let replay = try await scanner.scan(source: source, resolveAccount: { try await source.resolveAccount() })
         #expect(replay.insertedRequests == 0 && replay.upgradedRequests == 1)
         #expect(try fixture.store.usageRecords().rows.map(\.accountID) == ["source-login"])
-        scanner.accountID = "changed-login"
         await source.append(Data(record(2).utf8))
-        _ = try await scanner.scan(source: source)
+        _ = try await scanner.scan(source: source, resolveAccount: { try await source.resolveAccount(id: "changed-login") })
         #expect(try fixture.store.usageRecords().rows.allSatisfy { $0.accountID == "source-login" })
     }
 
@@ -329,6 +404,7 @@ struct DeviceUsageScannerTests {
         var modified: Double = 1
         var identityPrefix = ""
         var transferred = 0
+        var accountQueries = 0
         var duplicate: Data?
         var olderLog: Data?
         var failingOffset: UInt64?
@@ -344,6 +420,12 @@ struct DeviceUsageScannerTests {
         func resetTransferred() { transferred = 0 }
         func setDuplicate(_ bytes: Data) { duplicate = bytes; modified += 1 }
         func setOlderLog(_ bytes: Data) { olderLog = bytes }
+        func resolveAccount(id: String = "source-login", timesOut: Bool = false) throws -> DeviceAccount {
+            try FileWriteLock(url: database.appendingPathExtension("write.lock")).withLock(nonBlocking: true) {}
+            accountQueries += 1
+            if timesOut { throw CodexAPIError.timeout }
+            return DeviceAccount(id: id, email: nil)
+        }
         func probe() -> String { "/synthetic" }
         func manifest() -> DeviceSourceManifest {
             var files = [DeviceSourceFile(

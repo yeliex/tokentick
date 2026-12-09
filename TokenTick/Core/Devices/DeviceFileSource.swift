@@ -1,6 +1,6 @@
 import Foundation
 
-/// Resolve the login belonging to this source before collecting its logs.
+/// Resolve the login belonging to this source without reading its credentials.
 protocol DeviceAccountSource: Sendable {
     func account() async throws -> DeviceAccount
 }
@@ -116,7 +116,14 @@ actor DirectoryDeviceSource: DeviceFileSource, DeviceTraceSource, DeviceAccountS
             worker = try FramedProcessConnection(executable: executable, arguments: ["--device-worker"], maximumLength: 32 * 1_024 * 1_024)
         }
         guard let worker else { throw DeviceSourceFailure.inaccessible }
-        let output = try await worker.exchange(input)
+        let output: Data
+        do {
+            output = try await worker.exchange(input)
+        } catch {
+            // Failed exchanges close the transport. The next request can start a new worker.
+            if self.worker === worker { self.worker = nil }
+            throw error
+        }
         guard let reply = try? JSONDecoder().decode(DeviceWorker.Reply.self, from: output) else {
             throw DeviceSourceFailure.invalidResponse
         }

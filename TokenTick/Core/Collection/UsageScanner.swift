@@ -3,6 +3,8 @@ import Foundation
 
 /// Transport reads happen before acquiring the destination writer lock; commits contain only facts and checkpoints.
 struct UsageScanner: Sendable {
+    typealias AccountResolver = @Sendable () async throws -> DeviceAccount
+
     private struct CommitFailure: Error { let underlying: any Error }
     private struct CopyMetadata: Encodable {
         let path: String
@@ -15,16 +17,19 @@ struct UsageScanner: Sendable {
     var maximumFilesPerPass = 32
     var maximumBytesPerPass: UInt64 = 64 * 1_024 * 1_024
     var preferIncrementalManifest = false
-    var accountID: String? = nil
     // nil discovers all logs; an empty selection collects metadata without enumerating logs.
     var selectedDirectories: [String]? = nil
 
-    func scan(source: any DeviceFileSource, onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async throws -> ScanReport {
+    func scan(source: any DeviceFileSource, resolveAccount: AccountResolver? = nil,
+              onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async throws -> ScanReport {
         let lock = FileWriteLock(url: store.databaseURL.appendingPathExtension("device-\(device.id).lock"))
-        return try await lock.withAsyncLock { try await scanUnlocked(source: source, onProgress: onProgress) }
+        return try await lock.withAsyncLock {
+            try await scanUnlocked(source: source, resolveAccount: resolveAccount, onProgress: onProgress)
+        }
     }
 
-    private func scanUnlocked(source: any DeviceFileSource, onProgress: (@Sendable (ScanProgress) -> Void)?) async throws -> ScanReport {
+    private func scanUnlocked(source: any DeviceFileSource, resolveAccount: AccountResolver?,
+                              onProgress: (@Sendable (ScanProgress) -> Void)?) async throws -> ScanReport {
         let directories: [String]?
         if let selectedDirectories { directories = selectedDirectories }
         else if preferIncrementalManifest {
@@ -80,7 +85,8 @@ struct UsageScanner: Sendable {
                         digest = current
                     }
                 }
-                let yielded = try await scan(file, identity: identity, root: manifest.root, source: source, fingerprint: fingerprint, report: &report)
+                let yielded = try await scan(file, identity: identity, root: manifest.root, source: source,
+                                             fingerprint: fingerprint, resolveAccount: resolveAccount, report: &report)
                 if yielded {
                     report.pendingFiles = groups.count - index
                     onProgress?(ScanProgress(completedFiles: index, totalFiles: groups.count, fileName: identity.fileName,
@@ -106,7 +112,8 @@ struct UsageScanner: Sendable {
     }
 
     private func scan(_ file: DeviceSourceFile, identity: RolloutIdentity, root: String,
-                      source: any DeviceFileSource, fingerprint: String, report: inout ScanReport) async throws -> Bool {
+                      source: any DeviceFileSource, fingerprint: String, resolveAccount: AccountResolver?,
+                      report: inout ScanReport) async throws -> Bool {
         let key = identity.rolloutID.uuidString.lowercased()
         let cursor = try store.scanCursor(rolloutID: key, device: device.id, sourceRevision: device.sourceRevision)
         var snapshot = FileSnapshot(source: file, compressed: identity.isCompressed)
@@ -122,7 +129,7 @@ struct UsageScanner: Sendable {
             report.unchangedFiles += 1
             return false
         }
-        var scan = RolloutScan(identity: identity, accountID: cursor?.state.accountID ?? accountID)
+        var scan = RolloutScan(identity: identity, accountID: cursor?.state.accountID)
         if let cursor, cursor.state.version == RolloutParserState.currentVersion,
            !identity.isCompressed, !cursor.file.compressed, cursor.offset > 0,
            file.size >= cursor.offset,
@@ -130,7 +137,7 @@ struct UsageScanner: Sendable {
             let count = Int(min(cursor.offset, 4_096))
             if try await hash(source, file, offset: 0, count: count) == cursor.file.prefixHash,
                try await hash(source, file, offset: cursor.offset - UInt64(count), count: count) == cursor.file.tailHash {
-                scan = RolloutScan(identity: identity, cursor: cursor, accountID: accountID)
+                scan = RolloutScan(identity: identity, cursor: cursor)
             }
         }
         let initialOffset = scan.offset
@@ -154,7 +161,7 @@ struct UsageScanner: Sendable {
             }
             if scan.batchReady {
                 try await commit(&scan, file: file, identity: identity, url: url, source: source,
-                                 snapshot: &snapshot, completed: false, report: &report)
+                                 snapshot: &snapshot, completed: false, resolveAccount: resolveAccount, report: &report)
                 if !identity.isCompressed && report.scannedBytes + scan.offset - initialOffset >= maximumBytesPerPass {
                     report.inheritedEvents += scan.inheritedEvents
                     return true
@@ -162,20 +169,36 @@ struct UsageScanner: Sendable {
             }
         }
         try await commit(&scan, file: file, identity: identity, url: url, source: source,
-                         snapshot: &snapshot, completed: completed, report: &report)
+                         snapshot: &snapshot, completed: completed, resolveAccount: resolveAccount, report: &report)
         report.inheritedEvents += scan.inheritedEvents
         return false
     }
 
     private func commit(_ scan: inout RolloutScan, file: DeviceSourceFile, identity: RolloutIdentity,
                         url: URL, source: any DeviceFileSource, snapshot: inout FileSnapshot,
-                        completed: Bool, report: inout ScanReport) async throws {
+                        completed: Bool, resolveAccount: AccountResolver?, report: inout ScanReport) async throws {
         if !identity.isCompressed {
             let count = Int(min(scan.offset, 4_096))
             snapshot.prefixHash = try await hash(source, file, offset: 0, count: count)
             snapshot.tailHash = try await hash(source, file, offset: scan.offset - UInt64(count), count: count)
         }
         snapshot.completed = completed
+        if scan.shouldResolveAccount(report: report) {
+            var accountID = try store.knownThreadAccount(threadID: identity.threadID.uuidString.lowercased())
+            if accountID == nil {
+                if let resolveAccount, report.accountLookup == nil {
+                    // Cache failures too, so one unavailable login does not delay every subsequent file.
+                    do { report.accountLookup = .success(try await resolveAccount()) }
+                    catch {
+                        try Task.checkCancellation()
+                        report.accountLookup = .failure(error)
+                    }
+                    try Task.checkCancellation()
+                }
+                if case .success(let account) = report.accountLookup { accountID = account.id }
+            }
+            if let accountID, !accountID.isEmpty { scan.applyAccountFallback(accountID, report: &report) }
+        }
         do {
             try FileWriteLock(url: store.databaseURL.appendingPathExtension("write.lock")).withLock {
                 try scan.commit(store: store, identity: identity, url: url, checkpoint: snapshot,

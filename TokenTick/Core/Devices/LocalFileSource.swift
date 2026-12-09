@@ -4,11 +4,16 @@ import Synchronization
 /// Native access for the built-in source; collection and storage are shared with SSH.
 final class LocalFileSource: DeviceFileSource, DeviceTraceSource, DeviceAccountSource {
     let root: URL
+    private let codexExecutable: URL?
     private let catalogReader = Mutex<DeviceCatalogPage.Reader?>(nil)
-    init(root: URL) throws { self.root = try DeviceWorker.validatedRoot(root.path) }
+    init(root: URL, codexExecutable: URL? = nil) throws {
+        self.root = try DeviceWorker.validatedRoot(root.path)
+        self.codexExecutable = codexExecutable
+    }
     func account() async throws -> DeviceAccount {
         let root = root
-        let task = Task.detached(priority: .utility) { try DeviceAccount.read(root: root) }
+        let executable = codexExecutable
+        let task = Task.detached(priority: .utility) { try DeviceAccount.read(root: root, executable: executable) }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     func probe() -> String { root.path }

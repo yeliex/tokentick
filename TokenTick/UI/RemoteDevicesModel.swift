@@ -10,6 +10,7 @@ final class RemoteDevicesModel {
         var testing = false
         var progress: ScanProgress?
         var result: DeviceSyncResult?
+        var observedAccountEmail: String?
         var error: String?
         var connectionTest: DeviceConnectionTestResult?
         var connectionTestError: String?
@@ -179,6 +180,7 @@ final class RemoteDevicesModel {
                 if result.metadataRefreshed { self.metadataRefreshedAt[device.id] = result.finishedAt }
                 var finished = Status()
                 finished.result = result
+                finished.observedAccountEmail = result.accountEmail ?? previous.observedAccountEmail
                 self.statuses[device.id] = finished
                 await self.refreshCollectionDates()
                 var schedule = self.schedules[device.id] ?? RemoteSyncSchedule()
@@ -224,6 +226,7 @@ final class RemoteDevicesModel {
                 var finished = previous
                 finished.connectionTest = result
                 finished.connectionTestError = nil
+                finished.observedAccountEmail = result.accountEmail ?? previous.observedAccountEmail
                 self.statuses[device.id] = finished
             } catch is CancellationError {
                 if self.generations[device.id] == generation { self.statuses[device.id] = previous }

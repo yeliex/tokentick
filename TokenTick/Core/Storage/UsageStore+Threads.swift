@@ -12,6 +12,17 @@ public struct ThreadInfo: Sendable, Equatable {
 }
 
 extension UsageStore {
+    func knownThreadAccount(threadID: String) throws -> String? {
+        try pool.read { db in
+            let accounts = try String.fetchAll(db, sql: """
+                SELECT DISTINCT account_id FROM usage
+                WHERE thread_id = ? AND account_id IS NOT NULL AND account_id != ''
+                LIMIT 2
+                """, arguments: [threadID])
+            return accounts.count == 1 ? accounts.first : nil
+        }
+    }
+
     public func threadInfo(ids: [String], device: String? = nil) throws -> [String: ThreadInfo] {
         let ids = Array(Set(ids)).prefix(1_000)
         guard !ids.isEmpty else { return [:] }

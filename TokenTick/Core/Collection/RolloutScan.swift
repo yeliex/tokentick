@@ -8,6 +8,7 @@ struct RolloutScan {
     private var turnsWithPlans = Set<String>()
     private var modelBackfills: [RolloutParser.ModelBackfill] = []
     private var compactions: [(turn: String, response: String)] = []
+    private var checkedAccount = false
     private(set) var line: Int
     private(set) var offset: UInt64
     private(set) var pendingLines = 0
@@ -45,6 +46,20 @@ struct RolloutScan {
             parser.state = previousState
             throw error
         }
+    }
+
+    mutating func shouldResolveAccount(report: ScanReport) -> Bool {
+        guard !checkedAccount, parser.state.accountID == nil else { return false }
+        checkedAccount = !usages.isEmpty || limits.contains { $0.historyExclusion == nil }
+            || (report.currentLimits?.fileName == parser.identity.fileName && report.currentLimits?.windows.isEmpty == false)
+        return checkedAccount
+    }
+
+    mutating func applyAccountFallback(_ accountID: String, report: inout ScanReport) {
+        parser.state.accountID = accountID
+        for index in usages.indices { usages[index].accountID = accountID }
+        for index in limits.indices { limits[index].accountID = accountID }
+        if report.currentLimits?.fileName == parser.identity.fileName { report.currentLimits?.accountID = accountID }
     }
 
     /// The caller prepares hashes immediately before this transaction. Failed commits keep the pending batch.

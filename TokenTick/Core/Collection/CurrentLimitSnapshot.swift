@@ -1,7 +1,7 @@
 import Foundation
 
 public struct CurrentLimitSnapshot: Codable, Sendable {
-    public let accountID: String?
+    public internal(set) var accountID: String?
     public let observedAt: Double
     public let source: String
     public let scopeKey: String

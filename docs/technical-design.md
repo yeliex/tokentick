@@ -123,7 +123,7 @@ Do not add tables for every query combination, a `turn_usage` duplicate, or a st
 
 Local file notifications and remote polling submit to one `CollectionScheduler`, serial per source with at most two active sources. `DeviceSyncService` runs the shared scanner, metadata collectors, and storage operations through `DeviceFileSource`. Transport reads finish before destination write transactions; a per-device process lock serializes scans across processes. Connection tests only probe access and optional account identity, outside collection scheduling and destination storage.
 
-Built-in local reads use native file access. Selected folders reuse one private framed worker per pass, initialized before app models. Both share the file-reading implementation. Workers resolve the chosen root and check the mount table with `getmntinfo_r_np(MNT_NOWAIT)` before opening it; `smbfs` is unsupported because active SQLite WAL databases require same-host coordination. Escaping child symlinks are rejected. Child I/O, deadlines, cancellation, and cleanup are bounded; raw stderr is not displayed.
+Built-in local reads use native file access. Selected folders reuse a private framed worker, initialized before app models. After a transport failure closes the worker, the next request starts a replacement. Both sources share the file-reading implementation. Workers resolve the chosen root and check the mount table with `getmntinfo_r_np(MNT_NOWAIT)` before opening it; `smbfs` is unsupported because active SQLite WAL databases require same-host coordination. Escaping child symlinks are rejected. Child I/O, deadlines, cancellation, and cleanup are bounded; raw stderr is not displayed.
 
 SSH uses system OpenSSH and SFTP for enumeration and byte-range reads. One bundled JavaScript query uses Codex's Node.js runtime and `node:sqlite` for fixed, paginated, read-only metadata projections. Runtime discovery uses the SFTP login directory's Codex cache; Windows invocation respects OpenSSH DefaultShell. Missing runtime capabilities are reported without copying databases. Log parsing, Fast-evidence interpretation, pricing, and deduplication run in Swift on the Mac. Source queries use short read transactions, not exclusive locks or checkpoints.
 
@@ -139,7 +139,9 @@ The device editor uses one item-driven sheet state carrying the existing device,
 
 Usage and statistics store device IDs, not connection configuration. Built-in usage uses `local`. A source revision invalidates checkpoints after endpoint changes without deleting facts. Removing a connection with retention stops and awaits that device, preserving all collected data and only its ID/name in configuration. Deleting history pauses scheduling, cancels and awaits all local and remote collection, deletes the device's data transactionally, and invalidates remaining source checkpoints for deduplicated replay. Restore scheduling on success, cancellation, or failure.
 
-Before scanning, obtain the source login through Codex app-server’s `account/rateLimits/read` and `account/read`. Local sources launch Codex directly; SSH sources launch the remote Codex through the existing Node runtime and use the same Swift RPC client. The selected root is passed as `CODEX_HOME`. On Windows, executable discovery also checks the Codex Store package’s `app/resources/codex.exe`. Use `session_meta.creator_account_id` for task attribution, otherwise the source login; unavailable identities remain unknown. Persist that choice in the parser checkpoint for incremental reads. Remote progress exposes the scanner’s completed and total file counts.
+Use `session_meta.creator_account_id` for task attribution, then the resolved account in the parser checkpoint or a unique known account in the task's collected usage. When committing the first usage or limit observation with no known account, query that source's Codex login. Reuse the result for the rest of that scan. A missing account, failure, or timeout leaves attribution unknown and collection continues. A later scan can query again if it encounters new records without attribution. Keep display metadata and normal API synchronization independent of this lookup.
+
+The app, CLI, added folders, and SSH sources share this attribution rule. SSH starts Codex on the remote device through the existing Node runtime. The selected root is passed as `CODEX_HOME`. On Windows, executable discovery also checks the Codex Store package’s `app/resources/codex.exe`. Connection tests check identity independently. When a scan skips identity lookup, Settings can continue showing the last email observed for the device. Remote progress exposes the scanner’s completed and total file counts.
 
 ### Bounded collection and polling
 
@@ -151,7 +153,7 @@ Remote passes yield after 32 changed files or 64 MiB of parsed input, checked at
 | Unchanged checks | Back off to 5, 15, then 30 minutes |
 | Pending history or metadata | Continue after 30 seconds |
 | Read or connection failure | Retry after 5, 15, 30, then 60 minutes, with jitter |
-| Catalog/account refresh | Hourly, after changed logs, or on manual refresh |
+| Catalog refresh | Hourly, after changed logs, or on manual refresh |
 | Sleep | Cancel active and queued device work |
 | Wake or network recovery | Coalesce checks; do not replay missed intervals |
 

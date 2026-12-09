@@ -18,6 +18,7 @@ public struct ScanReport: Codable, Sendable {
     public var diagnosticCounts: [String: Int] = [:]
     public var diagnosticSamples: [String: ScanIssue] = [:]
     public var currentLimits: CurrentLimitSnapshot? = nil
+    var accountLookup: Result<DeviceAccount, any Error>? = nil
     private enum CodingKeys: String, CodingKey {
         case discoveredFiles, scannedFiles, unchangedFiles, pendingFiles, pendingMetadata, refreshedThreads, catalogAvailable,
              insertedRequests, upgradedRequests, duplicateRequests, inheritedEvents, scannedBytes, issues, issueCount
@@ -60,8 +61,10 @@ public struct LocalUsageScanner: Sendable {
 
     public func scan(codexHome: URL = LocalUsageScanner.defaultCodexHome,
                      directories: [String]? = nil,
+                     codexExecutable: URL? = nil,
                      onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async throws -> ScanReport {
         try await DeviceSyncService(store: store, executable: Bundle.main.executableURL!)
-            .synchronizeLocal(codexHome: codexHome, directories: directories, onProgress: onProgress)
+            .synchronizeLocal(codexHome: codexHome, directories: directories, codexExecutable: codexExecutable,
+                              onProgress: onProgress)
     }
 }

@@ -91,7 +91,7 @@ struct RemoteDevicesSettingsView: View {
                 if let error = accountError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 } else {
-                    Text(status?.connectionTest?.accountEmail ?? status?.result?.accountEmail ?? String(localized: "Unknown account"))
+                    Text(status?.observedAccountEmail ?? String(localized: "Unknown account"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

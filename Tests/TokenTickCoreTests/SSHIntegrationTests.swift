@@ -41,6 +41,7 @@ struct SSHIntegrationTests {
         #expect(try store.deviceCollectionDates(configuration).isEmpty)
         let first = try await service.synchronize(device)
         #expect(first.dataChanged)
+        #expect(first.accountEmail == "remote@example.invalid")
         #expect(try store.usageRecords().rows.map(\.accountID) == ["remote-account"])
         #expect(first.scan?.insertedRequests == 1 && first.scan?.issueCount == 0)
         #expect(try store.threadInfo(ids: ["00000000-0000-0000-0000-000000000001"]).values.first?.projectName == "First")
@@ -53,6 +54,7 @@ struct SSHIntegrationTests {
         const db=new DatabaseSync('/root/.codex/state_5.sqlite');db.exec('UPDATE threads SET project_id=NULL');db.close();
         """#)
         let second = try await service.synchronize(device)
+        #expect(second.accountEmail == nil)
         #expect(second.scan?.insertedRequests == 1 && second.scan?.duplicateRequests == 0)
         let beforeRepeatTest = try store.tableCounts()
         let completionBeforeTest = try store.deviceCollectionDates(configuration)
@@ -73,23 +75,39 @@ struct SSHIntegrationTests {
         #expect(try await service.synchronize(device).scan?.unchangedFiles == 1)
         #expect(try store.usageRecords().rows.count == 2)
 
+        try await node("require('node:fs').renameSync('/usr/local/bin/codex', '/usr/local/bin/codex-hidden');")
+        let skipped = try await service.synchronize(device)
+        #expect(skipped.accountEmail == nil)
+        #expect(skipped.scan?.unchangedFiles == 1 && skipped.scan?.issueCount == 0)
         let completionBeforeFailure = try store.deviceCollectionDates(configuration)
         let countsBeforeFailure = try store.tableCounts()
-        try await node("require('node:fs').renameSync('/usr/local/bin/codex', '/usr/local/bin/codex-hidden');")
         let missingCLI = try await service.test(device)
         #expect(missingCLI.accountEmail == nil)
         #expect(missingCLI.accountError == DeviceSourceFailure.missingExecutable.localizedDescription)
         #expect(try store.tableCounts() == countsBeforeFailure)
         #expect(try store.deviceCollectionDates(configuration) == completionBeforeFailure)
+        try await node(#"""
+        const fs = require('node:fs');
+        const id = '00000000-0000-0000-0000-000000000002';
+        const file = '/root/.codex/sessions/rollout-2026-09-09T00-00-00-'+id+'.jsonl';
+        const header = {timestamp:'2026-09-09T00:00:00Z',type:'session_meta',payload:{id}};
+        const turn = {type:'turn_context',payload:{turn_id:'turn-2',model:'gpt-test'}};
+        const tokens = {input_tokens:100,output_tokens:20,total_tokens:120};
+        const usage = {timestamp:'2026-09-09T00:00:02Z',type:'token_usage_record',payload:{thread_id:id,turn_id:'turn-2',response_id:'three',usage:tokens,thread_token_usage:tokens}};
+        fs.writeFileSync(file,[header,turn,usage].map(JSON.stringify).join('\n')+'\n');
+        """#)
         let partial = try await service.synchronize(device)
+        #expect(partial.accountEmail == nil)
         #expect(partial.scan?.diagnosticCounts["account"] == 1)
         #expect(partial.scan?.issues.contains { $0.message == DeviceSourceFailure.missingExecutable.localizedDescription } == true)
-        #expect(try store.usageRecords().rows.count == 2)
+        #expect(partial.scan?.insertedRequests == 1)
+        let all = try store.usageRecords().rows
+        #expect(all.count == 3 && all.filter { $0.accountID == nil }.count == 1)
         #expect(try store.deviceCollectionDates(configuration) == completionBeforeFailure)
 
         let missingDirectory = RemoteDevice(name: "Missing", connection: .ssh(host: "fixture", user: nil, port: nil, codexHome: "/root/missing-codex"))
         await #expect(throws: DeviceSourceFailure.missingDirectory) { try await service.test(missingDirectory) }
         await #expect(throws: DeviceSourceFailure.missingDirectory) { try await service.synchronize(missingDirectory) }
-        #expect(try store.usageRecords().rows.count == 2)
+        #expect(try store.usageRecords().rows.count == 3)
     }
 }

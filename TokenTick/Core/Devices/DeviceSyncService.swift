@@ -55,10 +55,11 @@ public struct DeviceSyncService: Sendable {
         }
     }
 
-    func synchronizeLocal(codexHome: URL, directories: [String]? = nil, onProgress: (@Sendable (ScanProgress) -> Void)?) async throws -> ScanReport {
+    func synchronizeLocal(codexHome: URL, directories: [String]?, codexExecutable: URL?,
+                          onProgress: (@Sendable (ScanProgress) -> Void)?) async throws -> ScanReport {
         let device = RemoteDevice.local(root: codexHome)
         let result = try await CollectionScheduler.shared.run(key: store.databaseURL.standardizedFileURL.path + ":" + device.id) {
-            try await withSource(device) { source in
+            try await withSource(device, codexExecutable: codexExecutable) { source in
                 try await collectSource(device, source: source, refreshMetadata: true, directories: directories, onProgress: onProgress)
             }
         }
@@ -100,6 +101,7 @@ public struct DeviceSyncService: Sendable {
     }
 
     private func withSource<Result: Sendable>(_ device: RemoteDevice, configurationDirectory: URL? = nil,
+        codexExecutable: URL? = nil,
         operation: @Sendable (any DeviceFileSource) async throws -> Result) async throws -> Result {
         let source: any DeviceFileSource
         var scopedURL: URL?
@@ -111,7 +113,8 @@ public struct DeviceSyncService: Sendable {
                 url = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI], bookmarkDataIsStale: &stale)
             } else { url = URL(fileURLWithPath: path) }
             if url.startAccessingSecurityScopedResource() { scopedURL = url }
-            source = device.id == "local" ? try LocalFileSource(root: url) : DirectoryDeviceSource(root: url, executable: executable)
+            source = device.id == "local" ? try LocalFileSource(root: url, codexExecutable: codexExecutable)
+                : DirectoryDeviceSource(root: url, executable: executable)
         case .ssh:
             source = try SSHDeviceSource(device: device, executable: executable,
                 configurationDirectory: configurationDirectory ?? configurations.url.deletingLastPathComponent(), sshConfiguration: sshConfiguration)
@@ -131,12 +134,11 @@ public struct DeviceSyncService: Sendable {
         directories: [String]? = nil,
         onProgress: (@Sendable (ScanProgress) -> Void)?) async throws -> DeviceSyncResult {
         let root = try await source.probe()
-        var account: DeviceAccount?
-        var accountError: String?
-        do { account = try await (source as? any DeviceAccountSource)?.account() }
-        catch {
-            try Task.checkCancellation()
-            if device.id != "local" { accountError = error.localizedDescription }
+        let resolveAccount: (@Sendable () async throws -> DeviceAccount)?
+        if let accountSource = source as? any DeviceAccountSource {
+            resolveAccount = { try await accountSource.account() }
+        } else {
+            resolveAccount = nil
         }
         try Task.checkCancellation()
         let previousRevision = try await store.pool.read { try UsageStore.statisticsRevision($0) }
@@ -151,10 +153,10 @@ public struct DeviceSyncService: Sendable {
         var report = try await UsageScanner(store: store, device: device, priority: priority,
             maximumFilesPerPass: device.id == "local" ? .max : 32,
             maximumBytesPerPass: device.id == "local" ? .max : 64 * 1_024 * 1_024,
-            preferIncrementalManifest: !refreshMetadata, accountID: account?.id, selectedDirectories: directories)
-            .scan(source: source, onProgress: onProgress)
-        if let accountError {
-            report.addIssue("account", ScanIssue(fileName: root, line: nil, message: accountError))
+            preferIncrementalManifest: !refreshMetadata, selectedDirectories: directories)
+            .scan(source: source, resolveAccount: resolveAccount, onProgress: onProgress)
+        if device.id != "local", case .failure(let error) = report.accountLookup {
+            report.addIssue("account", ScanIssue(fileName: root, line: nil, message: error.localizedDescription))
         }
         let catalogPending = try store.deviceCatalogCursor(device: device.id, sourceRevision: device.sourceRevision) != nil
         let shouldRefreshMetadata = refreshMetadata || report.scannedFiles > 0 || catalogPending
@@ -205,7 +207,9 @@ public struct DeviceSyncService: Sendable {
             try store.recordDeviceCollectionComplete(device)
         }
         let revision = try await store.pool.read { try UsageStore.statisticsRevision($0) }
-        return DeviceSyncResult(deviceID: device.id, root: root, scan: report, finishedAt: Date(), accountEmail: account?.email, metadataRefreshed: metadataRefreshed,
+        return DeviceSyncResult(deviceID: device.id, root: root, scan: report, finishedAt: Date(),
+            accountEmail: (try? report.accountLookup?.get())?.email,
+            metadataRefreshed: metadataRefreshed,
             dataChanged: authenticationChanged || revision != previousRevision || completedCycles > 0
                 || report.scannedFiles > 0 || report.refreshedThreads > 0)
     }

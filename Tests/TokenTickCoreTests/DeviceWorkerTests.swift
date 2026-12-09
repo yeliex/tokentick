@@ -3,6 +3,43 @@ import Testing
 @testable import TokenTickCore
 
 struct DeviceWorkerTests {
+    @Test func directoryReadStartsNewWorkerAfterAccountTransportFails() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("worker")
+        let file = DeviceSourceFile(path: name, size: 1, modifiedAt: 0, identity: "fixture")
+
+        func requestSize(_ operation: DeviceWorker.Operation) throws -> Int {
+            4 + (try JSONEncoder().encode(DeviceWorker.Request(root: root.path, operation: operation))).count
+        }
+        func writeFrame(_ reply: DeviceWorker.Reply, to suffix: String) throws {
+            let payload = try JSONEncoder().encode(reply)
+            let length = withUnsafeBytes(of: UInt32(payload.count).bigEndian) { Data($0) }
+            try (length + payload).write(to: executable.appendingPathExtension(suffix))
+        }
+        try writeFrame(.root(root.path), to: "probe")
+        try writeFrame(.bytes(Data([42])), to: "read")
+        try """
+        #!/bin/sh
+        if [ -e "$0.started" ]; then
+            /bin/dd bs=1 count=\(requestSize(.read(file, offset: 0, count: 1))) of=/dev/null 2>/dev/null
+            /bin/cat "$0.read"
+        else
+            : > "$0.started"
+            /bin/dd bs=1 count=\(requestSize(.probe)) of=/dev/null 2>/dev/null
+            /bin/cat "$0.probe"
+            /bin/dd bs=1 count=\(requestSize(.account)) of=/dev/null 2>/dev/null
+        fi
+        """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let source = DirectoryDeviceSource(root: root, executable: executable)
+        #expect(try await source.probe() == root.path)
+        await #expect(throws: DeviceSourceFailure.inaccessible) { try await source.account() }
+        #expect(try await source.read(file, offset: 0, count: 1) == Data([42]))
+        await source.close()
+    }
+
     @Test func selectedManifestHandlesMissingAndOverlappingDirectories() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
