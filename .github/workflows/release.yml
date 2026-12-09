@@ -86,8 +86,8 @@ jobs:
             echo "::warning::SENTRY_AUTH_TOKEN is not configured; debug symbols are retained as a workflow artifact."
             exit 0
           fi
-          brew install getsentry/tools/sentry-cli
-          sentry-cli debug-files upload --wait .build/ReleaseDerivedData/Build/Products/Release/TokenTick.app.dSYM
+          brew install getsentry/tools/sentry-cli@3
+          "$(brew --prefix getsentry/tools/sentry-cli@3)/bin/sentry-cli" debug-files upload --wait .build/ReleaseDerivedData/Build/Products/Release/TokenTick.app.dSYM
       - name: Generate release notes
         env:
           VERSION: ${{ github.ref_name }}
