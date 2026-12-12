@@ -14,7 +14,7 @@ struct DeviceAccount: Codable, Sendable {
     }
 
     static func read(root: URL, executable: URL? = nil) throws -> Self {
-        let session = try CodexAPISession(executable: CodexAPIClient.resolveExecutable(explicit: executable), codexHome: root)
+        let session = try CodexAPIClient(executable: executable, codexHome: root).openSession()
         defer { session.close() }
         return try read(session: session)
     }

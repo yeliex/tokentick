@@ -32,7 +32,18 @@ struct SSHIntegrationTests {
         let service = DeviceSyncService(store: store, executable: Bundle.main.executableURL!,
             sshConfiguration: URL(fileURLWithPath: config))
         let beforeTest = try store.tableCounts()
+        // A broken CLI earlier on the remote PATH must not hide the working one.
+        try await node(#"""
+        const fs = require('node:fs');
+        fs.renameSync('/usr/local/bin/codex', '/usr/bin/codex');
+        fs.writeFileSync('/usr/local/bin/codex', '#!/bin/sh\ntouch /tmp/attempted\nexit 1\n', {mode: 0o755});
+        """#)
         let connection = try await service.test(device)
+        try await node(#"""
+        const fs = require('node:fs');
+        fs.accessSync('/tmp/attempted');
+        fs.renameSync('/usr/bin/codex', '/usr/local/bin/codex');
+        """#)
         #expect(connection.root == "/root/.codex")
         #expect(connection.accountEmail == "remote@example.invalid")
         #expect(try store.tableCounts() == beforeTest)

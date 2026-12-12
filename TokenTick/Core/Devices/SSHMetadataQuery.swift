@@ -47,7 +47,13 @@ struct SSHMetadataQuery: Sendable {
     }
 
     func accountSession(root: String) async throws -> CodexAPISession {
-        let executable: String = try await read(.init(operation: "executable", root: root), as: String.self)
+        let executables = try await read(.init(operation: "executables", root: root), as: [String].self)
+        return try CodexAPISession.open(executables: executables) { executable in
+            try launch(executable: executable, root: root)
+        }
+    }
+
+    private func launch(executable: String, root: String) throws -> CodexAPISession {
         // A static launcher carries the selected home as JSON; the RPC stream stays on stdin/stdout.
         let home = String(decoding: try JSONEncoder().encode(root), as: UTF8.self)
         let path = String(decoding: try JSONEncoder().encode(executable), as: UTF8.self)
@@ -60,13 +66,22 @@ struct SSHMetadataQuery: Sendable {
             shell
         });
         child.on('error', () => process.exit(1));
-        child.on('exit', code => process.exit(code ?? 1));
+        child.on('exit', code => process.exit(code === 0 ? 0 : 1));
         """
         let encoded = Data(script.utf8).base64EncodedString()
         guard command.hasSuffix(" -") else { throw DeviceSourceFailure.unsupported }
         let launcher = String(command.dropLast()) + "-e \"eval(Buffer.from('\(encoded)','base64').toString())\""
-        return try CodexAPISession(executable: URL(fileURLWithPath: "/usr/bin/ssh"),
-            arguments: arguments + [launcher], environment: environment)
+        let ssh = Process()
+        do {
+            return try CodexAPISession(executable: URL(fileURLWithPath: "/usr/bin/ssh"),
+                arguments: arguments + [launcher], environment: environment, process: ssh)
+        } catch {
+            // The launcher maps child failures to 1, leaving 255 for SSH transport errors.
+            if ssh.processIdentifier <= 0 || (!ssh.isRunning && ssh.terminationStatus == 255) {
+                throw DeviceSourceFailure.inaccessible
+            }
+            throw error
+        }
     }
 
     static func input(_ request: Request) throws -> Data {

@@ -44,6 +44,8 @@ Local activity, archived logs, reverted rollouts, forked histories, remote histo
 
 Each operation reads the process's current `CODEX_HOME`, defaulting to `~/.codex` if empty or unset, and fixes that root for the operation. There is no app directory picker or `--codex-home` option.
 
+Prefer the device's bundled Codex CLI over standalone installations, with Codex.app ahead of ChatGPT.app on macOS. Use an explicit `--codex-bin` exclusively. Automatic discovery may try another installation only when startup or initialization fails. Never switch installations on cancellation or after initialization, including when a login, network, or API request fails.
+
 Collection is read-only against Codex files. Moving, compressing, reverting, or removing a source file does not refund previously recorded consumption. TokenTick stores statistical fields and required attribution, not conversation bodies, tool output, or credentials.
 
 The scanner streams bounded data and commits batches. It must recover safely from append, partial lines, interruption, truncation, replacement, archive moves, and compression changes. A cursor advances only with its committed records. Rescans, restarts, and concurrent app/CLI activity must not duplicate usage or corrupt the database.

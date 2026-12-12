@@ -13,16 +13,18 @@ struct SSHMetadataQueryTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let remotePath = "/Applications/\(app)/Contents/Resources/\(entry)"
         let executable = root.appendingPathComponent(String(remotePath.dropFirst()))
-        let source = String(decoding: try SSHMetadataQuery.input(.init(operation: "executable", root: root.path)), as: UTF8.self)
+        let source = String(decoding: try SSHMetadataQuery.input(.init(operation: "executables", root: root.path)), as: UTF8.self)
         let encodedSource = String(decoding: try JSONEncoder().encode(source), as: UTF8.self)
         let encodedRoot = String(decoding: try JSONEncoder().encode(root.path), as: UTF8.self)
-        // Model a remote Mac with an isolated application directory and no CLI on PATH.
+        // Keep all simulated remote search paths inside the fixture.
         let script = """
         const vm = require('node:vm'), fs = require('node:fs');
         const root = \(encodedRoot);
-        const mapped = p => p.startsWith('/Applications/') ? root + p : p;
+        const mapped = p => ['/Applications/', '/opt/homebrew/', '/usr/local/'].some(prefix => p.startsWith(prefix))
+            ? root + p : p;
         const remoteFS = {...fs,
             accessSync: (p, mode) => fs.accessSync(mapped(p), mode),
+            realpathSync: p => fs.realpathSync(mapped(p)),
             statSync: p => fs.statSync(mapped(p))
         };
         vm.runInNewContext(\(encodedSource), {
@@ -31,17 +33,23 @@ struct SSHMetadataQueryTests {
             process: {platform: 'darwin', env: {PATH: root + '/bin'}, stdout: process.stdout}, Buffer, JSON
         });
         """
-        func query() async throws -> String {
+        func query() async throws -> [String] {
             let output = try await DeviceCommand.run(executable: URL(fileURLWithPath: node), arguments: ["-"], input: Data(script.utf8))
             #expect(output.status == 0)
-            return try SSHMetadataQuery.decode(output.output, as: String.self)
+            return try SSHMetadataQuery.decode(output.output, as: [String].self)
         }
         await #expect(throws: DeviceSourceFailure.missingExecutable) { try await query() }
         try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("#!/bin/sh\n".utf8).write(to: executable)
         await #expect(throws: DeviceSourceFailure.missingExecutable) { try await query() }
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        #expect(try await query() == remotePath)
+        let pathCLI = root.appendingPathComponent("bin/codex")
+        let homebrew = root.appendingPathComponent("opt/homebrew/bin/codex")
+        for file in [pathCLI, homebrew] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: executable, to: file)
+        }
+        #expect(try await query() == [remotePath, pathCLI.path, "/opt/homebrew/bin/codex"])
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TOKENTICK_TEST_NODE"] != nil))

@@ -39,13 +39,12 @@ try {
     let result;
     switch (request.operation) {
     case 'root': result = root; break;
-    case 'executable': {
+    case 'executables': {
         const windows = process.platform === 'win32';
-        const candidates = (process.env.PATH || '').split(path.delimiter)
-            .flatMap(p => (windows ? ['codex.exe', 'codex.cmd'] : ['codex']).map(n => path.join(p, n)));
+        const candidates = [];
         if (process.platform === 'darwin') {
-            for (const p of ['/Applications', path.join(os.homedir(), 'Applications')])
-                for (const app of ['Codex.app', 'ChatGPT.app'])
+            for (const app of ['Codex.app', 'ChatGPT.app'])
+                for (const p of ['/Applications', path.join(os.homedir(), 'Applications')])
                     for (const entry of ['codex', 'codex-cli/bin/codex'])
                         candidates.push(path.join(p, app, 'Contents/Resources', entry));
         }
@@ -57,10 +56,23 @@ try {
                     candidates.push(path.join(apps, name, 'app/resources/codex.exe'));
             } catch {}
         }
-        result = candidates.find(p => {
-            try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch { return false; }
-        });
-        if (!result) fail('missingExecutable');
+        const directories = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+        if (process.platform === 'darwin') directories.push('/opt/homebrew/bin', '/usr/local/bin');
+        for (const p of directories)
+            for (const name of windows ? ['codex.exe', 'codex.cmd'] : ['codex'])
+                candidates.push(path.join(p, name));
+        const seen = new Set();
+        result = [];
+        for (const p of candidates) {
+            try {
+                fs.accessSync(p, fs.constants.X_OK);
+                const target = fs.realpathSync(p);
+                if (!fs.statSync(p).isFile() || seen.has(target)) continue;
+                seen.add(target);
+                result.push(p);
+            } catch {}
+        }
+        if (!result.length) fail('missingExecutable');
         break;
     }
     case 'catalog': {

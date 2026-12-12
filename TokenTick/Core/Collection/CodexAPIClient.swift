@@ -3,35 +3,43 @@ import Foundation
 
 /// Read statistics through the installed Codex stdio protocol and let Codex manage authentication.
 public struct CodexAPIClient: Sendable {
-    private let executable: URL
+    private let executables: [String]
     private let codexHome: URL
 
-    private init(executable: URL? = nil, codexHome: URL = LocalUsageScanner.defaultCodexHome) throws {
-        self.executable = try Self.resolveExecutable(explicit: executable)
+    init(executable: URL? = nil, codexHome: URL = LocalUsageScanner.defaultCodexHome) throws {
+        self.executables = try Self.resolveExecutables(explicit: executable)
         self.codexHome = codexHome
     }
 
-    static func resolveExecutable(explicit: URL? = nil,
-                                  path: String = (ProcessInfo.processInfo.environment["PATH"] ?? "")
-                                    + ":/opt/homebrew/bin:/usr/local/bin",
-                                  applicationDirectories: [URL] = [
-                                    URL(fileURLWithPath: "/Applications"),
-                                    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
-                                  ]) throws -> URL {
+    static func resolveExecutables(explicit: URL? = nil,
+                                   path: String = (ProcessInfo.processInfo.environment["PATH"] ?? "")
+                                     + ":/opt/homebrew/bin:/usr/local/bin",
+                                   applicationDirectories: [URL] = [
+                                     URL(fileURLWithPath: "/Applications"),
+                                     FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+                                   ]) throws -> [String] {
         // An explicit CLI selection must not silently fall back to a different installation.
-        let candidates = explicit.map { [$0.path] } ??
-            path.split(separator: ":").map { "\($0)/codex" }
-            + applicationDirectories.flatMap { directory in
-                ["Codex.app", "ChatGPT.app"].flatMap { app in
+        let candidates = explicit.map { [$0.path] } ?? (
+            ["Codex.app", "ChatGPT.app"].flatMap { app in
+                applicationDirectories.flatMap { directory in
                     ["codex", "codex-cli/bin/codex"].map {
                         directory.appendingPathComponent("\(app)/Contents/Resources/\($0)").path
                     }
                 }
-            }
-        guard let path = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            throw CodexAPIError.missingExecutable
+            } + path.split(separator: ":").map { "\($0)/codex" })
+        var seen = Set<String>()
+        let executables = candidates.filter {
+            FileManager.default.isExecutableFile(atPath: $0)
+                && seen.insert(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path).inserted
         }
-        return URL(fileURLWithPath: path)
+        guard !executables.isEmpty else { throw CodexAPIError.missingExecutable }
+        return executables
+    }
+
+    func openSession() throws -> CodexAPISession {
+        try CodexAPISession.open(executables: executables) { path in
+            try CodexAPISession(executable: URL(fileURLWithPath: path), codexHome: codexHome)
+        }
     }
 
     public static func synchronize(store: UsageStore, executable: URL? = nil,
@@ -45,7 +53,7 @@ public struct CodexAPIClient: Sendable {
             do {
                 let client = try Self(executable: executable, codexHome: codexHome)
                 operation = "api.initialize"
-                let session = try CodexAPISession(executable: client.executable, codexHome: client.codexHome)
+                let session = try client.openSession()
                 activeSession = session
                 defer { session.close() }
                 operation = "api.limits"
@@ -121,7 +129,7 @@ enum CodexAPIError: Error, LocalizedError {
 
 /// Use within one background task; no persistent daemon and no reading or copying auth.json.
 final class CodexAPISession {
-    private let process = Process()
+    private let process: Process
     private let input = Pipe()
     private let output = Pipe()
     private var buffer = Data()
@@ -137,12 +145,29 @@ final class CodexAPISession {
                                   rpcMethod: lastRequestMethod, durationMilliseconds: durationMilliseconds)
     }
 
+    // Only launch and initialization may fall back. Never replay account requests.
+    static func open(executables: [String], launch: (String) throws -> CodexAPISession) throws -> CodexAPISession {
+        var lastError: any Error = CodexAPIError.missingExecutable
+        for executable in executables {
+            try Task.checkCancellation()
+            do { return try launch(executable) }
+            catch {
+                try Task.checkCancellation()
+                if error is CancellationError || error is DeviceSourceFailure { throw error }
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
     convenience init(executable: URL, codexHome: URL, timeout: TimeInterval = 30) throws {
         try self.init(executable: executable, arguments: ["app-server", "--stdio"],
             environment: ProcessInfo.processInfo.environment.merging(["CODEX_HOME": codexHome.path]) { _, new in new }, timeout: timeout)
     }
 
-    init(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval = 30) throws {
+    init(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval = 30,
+         process: Process = Process()) throws {
+        self.process = process
         self.timeout = timeout
         process.executableURL = executable
         process.arguments = arguments
