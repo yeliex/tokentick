@@ -316,6 +316,62 @@ struct LimitQueryTests {
         #expect(ended.amountNanoUSD == current.amountNanoUSD && ended.knownAmountNanoUSD == current.knownAmountNanoUSD)
     }
 
+    @Test func localOnlyCycleDetailsSkipCloudRecords() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        let anchor = try #require(ISO8601DateFormatter().date(from: "2026-12-01T04:00:00Z"))
+        let time = anchor.timeIntervalSince1970
+        let reset = Int64(time) + 3600
+        try store.observeWeeklyLimits([snapshot(time - 3600, reset: reset, percent: 20)])
+        try store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO cloud_usage(account_id, utc_date, models_json)
+                VALUES ('a', '2026-12-01', ?)
+                """, arguments: [#"[{"clientID":"CODEX_WORK_WEB","tokens":42,"amountNanoUSD":50,"inferredFromLocalClient":false}]"#])
+        }
+        let current = try #require(try store.currentWeeklyCycleUsage(accountID: "a", resetsAt: reset))
+        #expect(current.cloud?.reportedTokens == 42)
+        try store.saveCompletedWeeklyCycles(now: Date(timeIntervalSince1970: Double(reset)))
+        let ended = try #require(try store.weeklyLimitHistory().rows.first)
+        #expect(try store.weeklyCycleCloudUsage(accountID: "a", from: ended.startedAtInferred, before: ended.endsAt)?.reportedTokens == 42)
+
+        try store.pool.write { try $0.execute(sql: "UPDATE cloud_usage SET models_json = 'invalid'") }
+        #expect(try store.weeklyLimitHistory().rows == [ended])
+
+        // The ended cycle is still available in memory under the same reset boundary.
+        let localCurrent = try #require(try store.currentWeeklyCycleUsage(accountID: "a", resetsAt: reset, includeCloud: false))
+        #expect(localCurrent.local == current.local && localCurrent.cloud == nil)
+        #expect(try store.currentWeeklyLimitUsage(accountID: "a", resetsAt: reset) == current.local)
+    }
+
+    @Test func historicalCloudUsageFollowsCorrectedCycleStart() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        let anchor = try #require(ISO8601DateFormatter().date(from: "2026-12-01T04:00:00Z"))
+        let time = anchor.timeIntervalSince1970
+        let reset = Int64(time) + 3600
+        let end = Date(timeIntervalSince1970: Double(reset))
+        try store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO cloud_usage(account_id, utc_date, models_json)
+                VALUES ('a', '2026-12-01', ?)
+                """, arguments: [#"[{"clientID":"CODEX_WORK_WEB","tokens":42,"amountNanoUSD":50,"inferredFromLocalClient":false}]"#])
+        }
+        try store.observeWeeklyLimits([snapshot(time + 0.5, reset: reset, percent: 20)])
+        try store.saveCompletedWeeklyCycles(now: end)
+        let initial = try #require(try store.weeklyLimitHistory().rows.first)
+        #expect(initial.startedAtInferred == time + 0.5)
+        #expect(try store.weeklyCycleCloudUsage(accountID: "a", from: initial.startedAtInferred, before: initial.endsAt) == nil)
+
+        try store.observeWeeklyLimits([snapshot(time - 0.5, reset: reset, percent: 10)])
+        try store.saveCompletedWeeklyCycles(now: end)
+        let corrected = try #require(try store.weeklyLimitHistory().rows.first)
+        #expect(corrected.id == initial.id && corrected.startedAtInferred == time - 0.5)
+        #expect(try store.weeklyCycleCloudUsage(accountID: "a", from: corrected.startedAtInferred, before: corrected.endsAt)?.reportedTokens == 42)
+    }
+
     @Test func currentCycleRequiresAcceptedBoundaryAndRecognizesConfirmedEarlyReset() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

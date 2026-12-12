@@ -14,6 +14,7 @@ struct OverviewChartsView: View {
     let weekly: Bool
     let query: UsageQuery
     let timezone: String
+    let source: UsageSourceScope
     @State private var selectedDate: Date?
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -38,34 +39,44 @@ struct OverviewChartsView: View {
     private var meanTitle: String { monthly ? String(localized: "Monthly average") : weekly ? String(localized: "Weekly average") : String(localized: "Daily average") }
     private var axisValues: [Double] { (0...4).map { tokenMaximum * Double($0) / 4 } }
     var body: some View {
+        let hasTokens = points.contains { $0.summary.reportedTokens != nil }
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text(String(localized: "Usage trend")).font(.headline)
                 Spacer()
-                Label("Tokens", systemImage: "square.fill").foregroundStyle(UsageChartColors.tokens)
-                Label(String(localized: "Cost"), systemImage: "line.diagonal").foregroundStyle(UsageChartColors.money)
+                if hasTokens { Label("Tokens", systemImage: "square.fill").foregroundStyle(UsageChartColors.tokens) }
+                if source != .cloud || hasMoney { Label(String(localized: "Cost"), systemImage: "line.diagonal").foregroundStyle(UsageChartColors.money) }
             }.font(.caption)
             if points.isEmpty {
                 ContentUnavailableView(String(localized: "No usage yet"), systemImage: "chart.bar").frame(height: 240)
             } else {
                 HStack {
                     if let selected {
-                        Text("\(UsageFormatting.timestamp(selected.date.timeIntervalSince1970, timezone: calendar.timeZone)) · \(UsageFormatting.tokens(selected.summary.totalTokens)) Tokens · \(UsageFormatting.money(selected.summary.knownAmountNanoUSD))")
+                        let date = UsageFormatting.timestamp(selected.date.timeIntervalSince1970, timezone: calendar.timeZone)
+                        let tokens = selected.summary.reportedTokens != nil || source != .cloud
+                            ? UsageFormatting.tokens(selected.summary.reportedTokens) + " Tokens" : nil
+                        let cost = selected.summary.knownAmountNanoUSD != nil || source != .cloud
+                            ? UsageFormatting.money(selected.summary.knownAmountNanoUSD) : nil
+                        Text([date, tokens, cost].compactMap { $0 }.joined(separator: " · "))
                         APIAmountNote(estimate: selected.summary.knownAmountNanoUSD, api: selected.summary.apiKnownAmountNanoUSD)
-                    } else { Text("Tokens / $").foregroundStyle(.secondary) }
+                    } else { Text(hasTokens ? "Tokens / $" : "$").foregroundStyle(.secondary) }
                 }.font(.caption).monospacedDigit().frame(height: 18)
                 Chart {
-                    RuleMark(y: .value(String(localized: "Average tokens"), tokenMean))
-                        .foregroundStyle(UsageChartColors.tokens.opacity(0.65)).lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    if hasTokens {
+                        RuleMark(y: .value(String(localized: "Average tokens"), tokenMean))
+                            .foregroundStyle(UsageChartColors.tokens.opacity(0.65)).lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    }
                     if hasMoney {
                         RuleMark(y: .value(String(localized: "Average cost"), moneyMean / moneyMaximum * tokenMaximum))
                             .foregroundStyle(UsageChartColors.money.opacity(0.65)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
                     }
                     ForEach(points) { point in
-                        BarMark(x: .value(String(localized: "Time"), point.date, unit: bucket), y: .value("Tokens", Double(point.summary.totalTokens)))
-                            .foregroundStyle(UsageChartColors.tokens.opacity(selected?.id == point.id ? 1 : selected == nil ? 0.8 : 0.45)).cornerRadius(3)
-                            .accessibilityLabel(point.date.formatted())
-                            .accessibilityValue(UsageFormatting.exactTokens(point.summary.totalTokens) + " Tokens")
+                        if let tokens = point.summary.reportedTokens {
+                            BarMark(x: .value(String(localized: "Time"), point.date, unit: bucket), y: .value("Tokens", Double(tokens)))
+                                .foregroundStyle(UsageChartColors.tokens.opacity(selected?.id == point.id ? 1 : selected == nil ? 0.8 : 0.45)).cornerRadius(3)
+                                .accessibilityLabel(point.date.formatted())
+                                .accessibilityValue(UsageFormatting.exactTokens(tokens) + " Tokens")
+                        }
                         if let amount = point.summary.knownAmountNanoUSD {
                             LineMark(x: .value(String(localized: "Time"), point.date, unit: bucket),
                                 y: .value(String(localized: "Cost"), Double(amount) / 1_000_000_000 / moneyMaximum * tokenMaximum),
@@ -89,10 +100,12 @@ struct OverviewChartsView: View {
                 .chartYScale(domain: 0...(tokenMaximum * 1.08))
                 .chartXSelection(value: $selectedDate)
                 .chartYAxis {
-                    AxisMarks(position: .leading, values: axisValues) { value in
-                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
-                        AxisValueLabel {
-                            if let number = value.as(Double.self) { Text(compact(number)).foregroundStyle(UsageChartColors.tokens) }
+                    if hasTokens {
+                        AxisMarks(position: .leading, values: axisValues) { value in
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                            AxisValueLabel {
+                                if let number = value.as(Double.self) { Text(compact(number)).foregroundStyle(UsageChartColors.tokens) }
+                            }
                         }
                     }
                     if hasMoney {
@@ -124,12 +137,12 @@ struct OverviewChartsView: View {
                 .accessibilityRepresentation {
                     VStack {
                         ForEach(points) { point in
-                            Text("\(UsageFormatting.timestamp(point.date.timeIntervalSince1970, timezone: calendar.timeZone)): \(UsageFormatting.exactTokens(point.summary.totalTokens)) Tokens, \(UsageFormatting.money(point.summary.knownAmountNanoUSD))")
+                            Text("\(UsageFormatting.timestamp(point.date.timeIntervalSince1970, timezone: calendar.timeZone)): \(UsageFormatting.exactTokens(point.summary.reportedTokens)) Tokens, \(UsageFormatting.money(point.summary.knownAmountNanoUSD))")
                         }
                     }.accessibilityElement(children: .contain)
                 }
                 HStack(spacing: 16) {
-                    Text("\(meanTitle) \(compact(tokenMean)) Tokens").foregroundStyle(UsageChartColors.tokens)
+                    if hasTokens { Text("\(meanTitle) \(compact(tokenMean)) Tokens").foregroundStyle(UsageChartColors.tokens) }
                     if hasMoney { Text("\(meanTitle) $\(compact(moneyMean))").foregroundStyle(UsageChartColors.money) }
                     Spacer()
                 }.font(.caption).help(String(localized: "Calculated per day, week, or month in the selected range, including periods without usage. Cost includes only known amounts."))
@@ -160,9 +173,11 @@ struct OverviewChartsView: View {
 
 struct ModelUsageView: View {
     let models: [UsageSummary]
+    let totalTokens: Int64
     let modes: [OverviewUsageShare]
     let apiModes: [OverviewUsageShare]
     let efforts: [OverviewUsageShare]
+    let source: UsageSourceScope
     private enum Metric { case tokens, cost, api }
     @State private var metric = Metric.tokens
     @State private var hovered: SliceID?
@@ -171,7 +186,7 @@ struct ModelUsageView: View {
     private let radii: [CGFloat] = [101, 73, 45]
     private var modelShares: [OverviewUsageShare] {
         (models.filter { $0.group != nil } + models.filter { $0.group == nil })
-            .map { OverviewUsageShare(name: $0.group ?? "unknown", tokens: $0.totalTokens, amount: $0.knownAmountNanoUSD, apiAmount: $0.apiKnownAmountNanoUSD) }
+            .map { OverviewUsageShare(name: $0.group ?? "unknown", tokens: $0.reportedTokens ?? 0, amount: $0.knownAmountNanoUSD, apiAmount: $0.apiKnownAmountNanoUSD) }
     }
     private var modeShares: [OverviewUsageShare] {
         let groups = metric == .api ? apiModes : modes
@@ -189,6 +204,11 @@ struct ModelUsageView: View {
     }
     private func amount(_ item: OverviewUsageShare) -> Int64? { metric == .api ? item.apiAmount : item.amount }
     private func value(_ item: OverviewUsageShare) -> Double { Double(metric == .tokens ? item.tokens : amount(item) ?? 0) }
+    private func shareTotal(_ items: [OverviewUsageShare], ring: Int) -> Double {
+        // Unattributed tokens are part of the overview total and leave a gap in the model ring.
+        if ring == 0, metric == .tokens { return Double(totalTokens) }
+        return items.reduce(0) { $0 + value($1) }
+    }
     private func color(_ item: OverviewUsageShare, index: Int, ring: Int) -> Color {
         item.name == "unknown" ? .secondary.opacity(0.45) : colors[(index + ring * 2) % colors.count]
     }
@@ -236,7 +256,7 @@ struct ModelUsageView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 24) {
                     rings
-                    shareColumns.frame(minWidth: 530)
+                    shareColumns.frame(minWidth: source == .cloud ? 0 : 530)
                 }
                 VStack(spacing: 20) {
                     rings
@@ -250,15 +270,21 @@ struct ModelUsageView: View {
     private var shareColumns: some View {
         HStack(alignment: .top, spacing: 16) {
             shareList(modelShares, title: String(localized: "Model"), ring: 0)
-            shareList(modeShares, title: String(localized: "Usage mode"), ring: 1)
-            shareList(effortShares, title: String(localized: "Reasoning effort"), ring: 2)
+            if source != .cloud {
+                let modeTitle = source == .combined ? String(localized: "Usage mode (local)") : String(localized: "Usage mode")
+                let effortTitle = source == .combined ? String(localized: "Reasoning effort (local)") : String(localized: "Reasoning effort")
+                shareList(modeShares, title: modeTitle, ring: 1)
+                shareList(effortShares, title: effortTitle, ring: 2)
+            }
         }
     }
     private var rings: some View {
         ZStack {
             ring(modelShares, index: 0)
-            ring(modeShares, index: 1)
-            ring(effortShares, index: 2)
+            if source != .cloud {
+                ring(modeShares, index: 1)
+                ring(effortShares, index: 2)
+            }
         }.frame(width: 220, height: 220)
             .overlay {
                 Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
@@ -266,14 +292,16 @@ struct ModelUsageView: View {
                     case .active(let point):
                         let dx = point.x - 110, dy = point.y - 110
                         let distance = hypot(dx, dy)
-                        guard let index = radii.indices.first(where: { abs(distance - radii[$0]) <= 12 }) else {
+                        let visibleRings = source == .cloud ? 0..<1 : radii.indices
+                        guard let index = visibleRings.first(where: { abs(distance - radii[$0]) <= 12 }) else {
                             hovered = nil; return
                         }
                         let angle = (atan2(dy, dx) + .pi / 2 + 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi) / (2 * .pi)
                         let items = [modelShares, modeShares, effortShares][index]
-                        let total = items.reduce(0) { $0 + value($1) }
-                        var end = 0.0
+                        let total = shareTotal(items, ring: index)
                         hovered = nil
+                        guard total > 0 else { return }
+                        var end = 0.0
                         for item in items where value(item) > 0 {
                             end += value(item) / total
                             if angle < end { hovered = SliceID(ring: index, name: item.name); break }
@@ -285,14 +313,15 @@ struct ModelUsageView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
     }
     private func ring(_ items: [OverviewUsageShare], index: Int) -> some View {
-        let total = items.reduce(0) { $0 + value($1) }
+        let total = shareTotal(items, ring: index)
+        let activeCount = items.filter { value($0) > 0 }.count
         return ZStack {
-            if total == 0 { Circle().stroke(.quaternary, lineWidth: 18) }
+            if activeCount == 0 { Circle().stroke(.quaternary, lineWidth: 18) }
             ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
-                if value(item) > 0 {
+                if total > 0, value(item) > 0 {
                     let start = items.prefix(offset).reduce(0) { $0 + value($1) } / total
                     let end = start + value(item) / total
-                    let gap = items.filter { value($0) > 0 }.count == 1 ? 0 : min(0.002, (end - start) / 4)
+                    let gap = activeCount == 1 ? 0 : min(0.002, (end - start) / 4)
                     let selected = hovered == SliceID(ring: index, name: item.name)
                     Circle().trim(from: start + gap, to: end - gap)
                         .stroke(color(item, index: offset, ring: index), style: StrokeStyle(lineWidth: selected ? 24 : 18, lineCap: .butt))
@@ -306,25 +335,35 @@ struct ModelUsageView: View {
         }.frame(width: radii[index] * 2, height: radii[index] * 2)
     }
     private func shareList(_ items: [OverviewUsageShare], title: String, ring: Int) -> some View {
-        let total = items.reduce(0) { $0 + value($1) }
+        let total = shareTotal(items, ring: ring)
+        let modelsWithoutTokens = ring == 0 ? Set(models.filter { $0.reportedTokens == nil }.map { $0.group ?? "unknown" }) : []
+        let hidesMissing = source != .local && ring == 0
+        let entries = items.enumerated().filter { !hidesMissing || metric == .tokens || amount($0.element) != nil }
         return VStack(alignment: .leading, spacing: 5) {
             Text(title).fontWeight(.medium).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.bottom, 3)
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    ForEach(entries, id: \.element.id) { index, item in
                         let selected = hovered == SliceID(ring: ring, name: item.name)
+                        let tokens: Int64? = modelsWithoutTokens.contains(item.name) ? nil : item.tokens
+                        let showsShare = total > 0 && (metric != .tokens || tokens != nil)
+                        let estimate = amount(item)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Circle().fill(color(item, index: index, ring: ring)).frame(width: 6, height: 6)
                                 Text(shareTitle(item.name, ring: ring)).lineLimit(1).help(shareTitle(item.name, ring: ring))
                                 Spacer(minLength: 2)
-                                Text(total > 0 ? (value(item) / total).formatted(.percent.precision(.fractionLength(0...1))) : "—")
-                                    .foregroundStyle(.secondary)
+                                if showsShare || !hidesMissing {
+                                    Text(showsShare ? (value(item) / total).formatted(.percent.precision(.fractionLength(0...1))) : "—")
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             HStack(spacing: 5) {
-                                Text(UsageFormatting.money(amount(item)))
-                                Text("·")
-                                Text(UsageFormatting.tokens(item.tokens) + " Tokens").help(UsageFormatting.exactTokens(item.tokens))
+                                if estimate != nil || !hidesMissing { Text(UsageFormatting.money(estimate)) }
+                                if (estimate != nil && tokens != nil) || !hidesMissing { Text("·") }
+                                if tokens != nil || !hidesMissing {
+                                    Text(UsageFormatting.tokens(tokens) + " Tokens").help(UsageFormatting.exactTokens(tokens))
+                                }
                             }.foregroundStyle(.secondary).lineLimit(1).padding(.leading, 12)
                         }.monospacedDigit().padding(6)
                             .frame(maxWidth: .infinity, alignment: .leading)

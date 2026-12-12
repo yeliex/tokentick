@@ -97,7 +97,7 @@ Each row is one effective usage event, not an aggregate turn and not necessarily
 
 Mark compaction by matching the response ID in a `compacted` event to an identified usage row owned by the same turn and thread. A log replay can add the marker to an existing row without creating any usage or changing the price. An event without a verifiable response link leaves the row unclassified.
 
-Do not persist report bodies, alternate reports, or `evidence_json`. The schema's source constraint permits `local` and `api`, but current daily API reference buckets are not inserted into this table.
+Do not persist report bodies, alternate reports, or `evidence_json`. The schema's source constraint permits `local` and `api`. Cloud summaries are stored independently of this table.
 
 Indexes cover occurrence time, thread/account/model time, UTC day/hour/minute, source position, turn key, and legacy matching. A partial unique index on `(turn_key, response_id)` protects identified responses; semantic deduplication still happens before insertion. Device identity is excluded from semantic deduplication. When matching events have equal components, a local copy takes ownership from a remote copy without changing account attribution. `device` is `local` for the built-in source and a configuration UUID for added sources; `source` continues to distinguish logs from API facts, not devices.
 
@@ -217,20 +217,21 @@ New prices and bundled data mark missing historical amounts for backfill. Shared
 
 ## API and limits
 
-### Daily reference buckets
+### Account limits and cloud summaries
 
 Use a short-lived Codex app-server stdio session. An explicit CLI path is exclusive. On local and remote Macs, search Codex.app before ChatGPT.app. For each app, check `/Applications` then `~/Applications`, trying `Contents/Resources/codex` then `Contents/Resources/codex-cli/bin/codex`. Follow with the process PATH, `/opt/homebrew/bin`, and `/usr/local/bin`. Keep the first executable path for each resolved target. Try the next candidate only if launch or initialization fails. Cancellation stops discovery. Once initialized, keep the same session for all requests.
 
-Bracket `account/usage/read` with account-bearing `account/rateLimits/read` responses and discard buckets when account identity changes. Account summaries and daily token buckets stay in memory.
+The ordinary refresh reads limits, account details, then limits. The second limit response supplies the snapshot. Use the account details only when both limit responses confirm the same account.
 
-Reference matching uses UTC dates because the upstream bucket timezone is not established. Local coverage includes the matching account plus unknown-account records, separately disclosed, and already-collected remote and unknown-model usage.
+`cloud_usage` stores one normalized usage record per account and UTC date. The responses have no per-request log positions or conversation IDs. Overview, cycle, and CLI queries read these records directly, outside the local statistics cache. Overview and Plan Usage list distinct account IDs from local usage and completed cycles, including cloud records only when enabled.
 
-```text
-raw_difference = api_tokens − local_coverage
-additional_reference_tokens = max(0, raw_difference)
-```
+For desktop activity attributed to the cloud, local rows on the same UTC date for the same or unknown account leave that amount in the Cloud view only. Re-evaluate overlap at read time. Add the same eligible cloud amount to the local subscription and API estimates. Model attribution allocates cost without changing the reported token components. For GPT-6.2 Sol and Astra from 2026-11-25, estimate USD 0.04 per reported credit. Account-wide speed data cannot identify the speed for a specific client and does not change this estimate.
 
-Neither value is priced or inserted into usage/statistics. A new failure or empty response clears old buckets; stale results cannot overwrite a newer account or failure.
+Only start cloud sync after opt-in and a live account confirmation. A cached limit snapshot cannot trigger it. Check once per account after launch or opt-in, then at 06:00 and 14:00 UTC. Compare attempt times in whole minutes, skipping scheduled checks less than eight hours apart. Keep attempts in memory, including failures. Do not replay missed checks.
+
+Use a separate Codex app-server session to request `getAuthStatus` with `refreshToken: false`. Verify the token's account and keep the token in memory. Send `User-Agent: TokenTick/<app version>` on both direct GET requests to `chatgpt.com`. Read `daily-workspace-usage-counts` first. Only request `daily-token-usage-breakdown` for a range with relevant web or mobile usage or desktop credits that may include Cloud tasks. Any failure, including HTTP 401, ends the attempt without refreshing credentials, retrying, or advancing the saved date.
+
+Fetch up to 30 UTC dates per attempt. Start with the last 30 dates including today, then resume two days before the last successfully requested end date. Stop at today or the 30-date limit, whichever comes first. Commit the requested end date and timestamp with the records, independently of `api.json`. Empty days and omitted clients leave existing records intact. Explicit zero usage clears that client's previous usage. Desktop credits without model attribution clear the previous desktop estimate. An unchanged single-model record can retain its attribution when the model is missing. Changed counts or credits never inherit a previous amount. Cloud writes invalidate only queries that read cloud data.
 
 ### Historical cycles
 
@@ -243,6 +244,8 @@ Minimal last-window summaries reside in parser checkpoints and commit with usage
 Cycle usage is grouped by the earliest known start of each turn, falling back to occurrence time, within the cycle's half-open interval and matching account scope. This is an attribution rule, not per-response splitting at a reset boundary.
 
 Plan usage also displays the shared current main seven-day snapshot above history. `currentWeeklyLimitUsage` reads the same resolved cycles from compact in-memory evidence, matches the current account and reset deadline within 60 seconds, and queries local facts with history's turn attribution and cost rules. It writes no current-cycle row. Missing accepted boundaries leave local totals unknown. Percentage and expected reset remain driven directly by `ApplicationModel.currentLimits`; local aggregates refresh after synchronization. Account/reset identity and task cancellation prevent late aggregate results from appearing under a different current cycle.
+
+Completed-cycle details reuse the cycle row from the history list. With cloud usage enabled, read only the cloud aggregate using the selected row's account and full-precision boundaries.
 
 ### Live account and forecasts
 

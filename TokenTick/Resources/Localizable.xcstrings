@@ -1,6 +1,61 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Local requests": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "本地请求" } }
+      }
+    },
+    "Usage source": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "用量来源" } }
+      }
+    },
+    "Combined": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "综合" } }
+      }
+    },
+    "Cloud": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "云端" } }
+      }
+    },
+    "Usage source: Local": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "本地" } }
+      }
+    },
+    "Recorded requests: %@": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已记录 %@ 次请求" } }
+      }
+    },
+    "Usage mode (local)": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "用量模式（本地）" } }
+      }
+    },
+    "Reasoning effort (local)": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "推理强度（本地）" } }
+      }
+    },
+    "No cloud usage data in the selected period": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "所选时段暂无云端用量数据" } }
+      }
+    },
+    "Codex Local": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Codex 本地" } }
+      }
+    },
+    "Cloud usage": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "云端用量" } }
+      }
+    },
     "Switch usage period": {
       "localizations": {
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "切换统计范围" } }
@@ -91,17 +146,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "外观"
-          }
-        }
-      }
-    },
-    "%@ tokens are not fully priced. Cost includes only known amounts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ Tokens 尚未完整计价，金额仅包含已知部分。"
           }
         }
       }
@@ -366,17 +410,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部项目"
-          }
-        }
-      }
-    },
-    "All usage is priced.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "金额已完整计价。"
           }
         }
       }

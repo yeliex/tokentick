@@ -2,7 +2,7 @@
 "Codex CLI executable not found. Specify the codex path." = "Codex CLI executable not found. Specify the codex path.";
 "Codex app-server exited before statistics were loaded." = "Codex app-server exited before statistics were loaded.";
 "Codex app-server returned an unrecognized protocol response." = "Codex app-server returned an unrecognized protocol response.";
-"Codex statistics contain invalid dates, duplicate daily buckets, or invalid values. No data was written." = "Codex statistics contain invalid dates, duplicate daily buckets, or invalid values. No data was written.";
+"Codex returned invalid limit data. No data was written." = "Codex returned invalid limit data. No data was written.";
 "Codex task database fields are incompatible with the verified format. The existing name cache was kept." = "Codex task database fields are incompatible with the verified format. The existing name cache was kept.";
 "Conflicting copies of this rollout were found. Existing usage was kept and updates to this rollout were stopped." = "Conflicting copies of this rollout were found. Existing usage was kept and updates to this rollout were stopped.";
 "Fast evidence: %@" = "Fast evidence: %@";
@@ -24,7 +24,7 @@
 "The Codex statistics request timed out." = "The Codex statistics request timed out.";
 "The Codex statistics response exceeds the 4 MiB limit." = "The Codex statistics response exceeds the 4 MiB limit.";
 "The Zstandard file is incomplete." = "The Zstandard file is incomplete.";
-"The account changed during the request. These daily buckets were discarded." = "The account changed during the request. These daily buckets were discarded.";
+"The account changed during the request." = "The account changed during the request.";
 "The cost exceeds the integer nanoUSD range. No approximate result was written." = "The cost exceeds the integer nanoUSD range. No approximate result was written.";
 "The fork log has no verifiable inheritance boundary. Import was paused to avoid double counting." = "The fork log has no verifiable inheritance boundary. Import was paused to avoid double counting.";
 "The models.dev request failed (HTTP %lld). Existing prices were kept." = "The models.dev request failed (HTTP %lld). Existing prices were kept.";
@@ -71,3 +71,9 @@
 "The SSH configuration conflicts with the collection command. Check this host's SSH settings." = "The SSH configuration conflicts with the collection command. Check this host's SSH settings.";
 
 "SMB-mounted folders are not supported. Use an SSH connection for this device." = "SMB-mounted folders are not supported. Use an SSH connection for this device.";
+
+"Cloud usage requires a ChatGPT login managed by Codex." = "Cloud usage requires a ChatGPT login managed by Codex.";
+"The Codex login and the cloud usage account do not match." = "The Codex login and the cloud usage account do not match.";
+"The cloud usage endpoint returned an invalid response." = "The cloud usage endpoint returned an invalid response.";
+"The cloud usage request failed (HTTP %lld)." = "The cloud usage request failed (HTTP %lld).";
+"The cloud usage response exceeded 32 MiB." = "The cloud usage response exceeded 32 MiB.";

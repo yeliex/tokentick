@@ -1,6 +1,11 @@
 import Foundation
 import GRDB
 
+public struct WeeklyCycleUsage: Equatable, Sendable {
+    public let local: WeeklyLimitWindow
+    public let cloud: UsageSummary?
+}
+
 extension UsageStore {
     private func currentWeeklyCycle(accountID: String, resetsAt: Int64) -> WeeklyCycleCalculator.Cycle? {
         let memory = weeklyMemory.withLock { $0 }
@@ -14,6 +19,10 @@ extension UsageStore {
     }
 
     public func currentWeeklyLimitUsage(accountID: String, resetsAt: Int64) throws -> WeeklyLimitWindow? {
+        try currentWeeklyCycleUsage(accountID: accountID, resetsAt: resetsAt, includeCloud: false)?.local
+    }
+
+    public func currentWeeklyCycleUsage(accountID: String, resetsAt: Int64, includeCloud: Bool = true) throws -> WeeklyCycleUsage? {
         try Task.checkCancellation()
         guard let cycle = currentWeeklyCycle(accountID: accountID, resetsAt: resetsAt) else { return nil }
         return try pool.read { db in
@@ -34,13 +43,21 @@ extension UsageStore {
                     AND COALESCE(t.started,u.occurred_at)>=? AND COALESCE(t.started,u.occurred_at)<?
                 """, arguments: [accountID,cycle.start,resetsAt])!
             try Task.checkCancellation()
-            return WeeklyLimitWindow(id: "current:" + accountID, accountID: accountID, limitID: "codex",
-                startedAtInferred: Int64(cycle.start), scheduledResetAt: resetsAt,
+            let window = WeeklyLimitWindow(id: "current:" + accountID, accountID: accountID, limitID: "codex",
+                startedAtInferred: cycle.start, scheduledResetAt: resetsAt,
                 lastObservedAt: cycle.window.last, lastUsedPercent: cycle.window.percent,
                 resetKind: "natural", endsAt: Double(resetsAt), totalTokens: row["tokens"],
                 amountNanoUSD: row["amount"], knownAmountNanoUSD: row["known"],
                 apiKnownAmountNanoUSD: row["api_known_amount"], requestCount: row["requests"])
+            let cloud = includeCloud
+                ? try Self.readCloudCycleUsage(accountID: accountID, from: cycle.start, before: Double(resetsAt), db: db)
+                : nil
+            return WeeklyCycleUsage(local: window, cloud: cloud)
         }
+    }
+
+    public func weeklyCycleCloudUsage(accountID: String, from: Double, before: Double) throws -> UsageSummary? {
+        try pool.read { try Self.readCloudCycleUsage(accountID: accountID, from: from, before: before, db: $0) }
     }
 
     public func weeklyLimitHistory(_ query: LimitQuery = LimitQuery()) throws -> WeeklyLimitHistory {
@@ -64,17 +81,17 @@ extension UsageStore {
                 SELECT * FROM weekly_limit_cycles WHERE \(clauses.joined(separator: " AND "))
                 ORDER BY started_at DESC,id LIMIT :limit OFFSET :offset
                 """, arguments: arguments)
-            let windows = rows.prefix(query.limit).map { row -> WeeklyLimitWindow in
-                let account: String? = row["account_id"]
-                let start: Double = row["started_at"], end: Double = row["ended_at"]
-                return WeeklyLimitWindow(id: row["id"], accountID: account, limitID: row["limit_id"],
-                    startedAtInferred: Int64(start), scheduledResetAt: row["scheduled_reset_at"],
-                    lastObservedAt: row["last_observed_at"], lastUsedPercent: row["last_used_percent"],
-                    resetKind: row["reset_kind"], endsAt: end, totalTokens: row["total_tokens"],
-                    amountNanoUSD: row["amount"], knownAmountNanoUSD: row["known_amount"],
-                    apiKnownAmountNanoUSD: row["api_known_amount"], requestCount: row["request_count"])
-            }
+            let windows = rows.prefix(query.limit).map(Self.weeklyLimitWindow)
             return WeeklyLimitHistory(timezone: identifier, rows: windows, hasMore: rows.count > query.limit)
         }
+    }
+
+    private static func weeklyLimitWindow(from row: Row) -> WeeklyLimitWindow {
+        WeeklyLimitWindow(id: row["id"], accountID: row["account_id"], limitID: row["limit_id"],
+            startedAtInferred: row["started_at"], scheduledResetAt: row["scheduled_reset_at"],
+            lastObservedAt: row["last_observed_at"], lastUsedPercent: row["last_used_percent"],
+            resetKind: row["reset_kind"], endsAt: row["ended_at"], totalTokens: row["total_tokens"],
+            amountNanoUSD: row["amount"], knownAmountNanoUSD: row["known_amount"],
+            apiKnownAmountNanoUSD: row["api_known_amount"], requestCount: row["request_count"])
     }
 }

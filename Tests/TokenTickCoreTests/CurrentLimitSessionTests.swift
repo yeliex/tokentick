@@ -37,9 +37,14 @@ struct CurrentLimitSessionTests {
     @Test func invalidationRejectsOldRequestsEvenWhenAccountSwitchesBack() {
         var state = CurrentLimitSession()
         let request = state.generation
+        let restored = state.restoreCached(snapshot("a"), now: 1000)
+        #expect(restored)
+        #expect(state.confirmedAccountID == nil)
         let first = state.acceptAPI(snapshot("a"), generation: request, now: 1000)
         #expect(first)
+        #expect(state.confirmedAccountID == "a")
         state.invalidate()
+        #expect(state.confirmedAccountID == nil)
         #expect(state.snapshot == nil && state.forecasts.accountID == nil)
         let switched = state.acceptAPI(snapshot("b"), generation: state.generation, now: 1000)
         #expect(switched)

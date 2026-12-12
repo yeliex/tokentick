@@ -107,6 +107,12 @@ TokenTick does not load local shell startup files. Use absolute executable paths
 
 Overview groups usage across devices by account. Filter by account in Overview or by device in usage details. When removing a connection, choose whether to keep its collected history. Account limits and storage information remain specific to your local device.
 
+## Cloud usage
+
+Cloud usage is off by default. Enable **Settings → General → Cloud usage** to fetch daily usage from `chatgpt.com` using your current Codex sign-in. Turning it off stops these requests and returns the app to local totals. Previously saved usage stays on this Mac.
+
+Choose **Combined**, **Local**, or **Cloud** in Overview. The menu bar follows that choice. Plan Usage always shows the combined cycle when enabled. Cloud can include tasks started from the desktop that may also appear in local logs. To avoid counting them twice, Combined and Plan Usage exclude those estimates on days with matching local activity.
+
 ## CLI
 
 ```sh
@@ -114,9 +120,10 @@ tokentick sync --scope all
 tokentick usage --group day --json
 tokentick records --limit 100
 tokentick current-limits
+tokentick api-usage --limit 30
 ```
 
-Run `tokentick --help` for filtering, pricing, and export options.
+Run `tokentick --help` for filtering, pricing, and export options. `api-usage` queries the same SQLite cloud usage records as the app.
 
 ## Diagnostics
 

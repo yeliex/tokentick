@@ -25,7 +25,7 @@ struct TokenTickTelemetryTests {
     @Test func syncIssuesKeepReasonsAndSeparateFailures() {
         let missing = AppTelemetry.sanitize(AppTelemetry.syncIssueEvent(operation: "api.executable",
             reason: "missing_executable", errorType: "CodexAPIError", code: 1))
-        let rpc = AppTelemetry.syncIssueEvent(operation: "api.daily_usage", reason: "rpc_error",
+        let rpc = AppTelemetry.syncIssueEvent(operation: "api.limits", reason: "rpc_error",
             errorType: "CodexAPIError", code: -32601)
         #expect(missing.tags?["reason"] == "missing_executable")
         #expect(missing.message?.formatted.contains("missing_executable") == true)
@@ -34,13 +34,13 @@ struct TokenTickTelemetryTests {
     }
 
     @Test func errorDetailsKeepContextWithoutChangingGrouping() {
-        let first = AppTelemetry.syncIssueEvent(operation: "api.daily_usage", reason: "rpc_error", errorType: "CodexAPIError", code: -32603,
-            rpcMethod: "account/usage/read", durationMilliseconds: 123, errorMessage: "HTTP 503 at /tmp/cache: Authorization: Bearer abc.def.ghi")
-        let second = AppTelemetry.syncIssueEvent(operation: "api.daily_usage", reason: "rpc_error", errorType: "CodexAPIError", code: -32603,
+        let first = AppTelemetry.syncIssueEvent(operation: "api.limits", reason: "rpc_error", errorType: "CodexAPIError", code: -32603,
+            rpcMethod: "account/rateLimits/read", durationMilliseconds: 123, errorMessage: "HTTP 503 at /tmp/cache: Authorization: Bearer abc.def.ghi")
+        let second = AppTelemetry.syncIssueEvent(operation: "api.limits", reason: "rpc_error", errorType: "CodexAPIError", code: -32603,
             durationMilliseconds: 900, errorMessage: "Another failure")
         let event = AppTelemetry.sanitize(first)
         #expect(event.fingerprint == second.fingerprint)
-        #expect(event.tags?["rpc_method"] == "account/usage/read")
+        #expect(event.tags?["rpc_method"] == "account/rateLimits/read")
         #expect(event.context?["rpc"]?["duration_ms"] as? Int == 123)
         let payload = String(describing: event.serialize())
         #expect(payload.contains("HTTP 503 at /tmp/cache"))

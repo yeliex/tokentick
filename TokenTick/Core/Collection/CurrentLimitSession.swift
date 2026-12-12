@@ -5,6 +5,7 @@ public struct CurrentLimitSession: Sendable {
     public private(set) var generation = 0
     public private(set) var snapshot: CurrentLimitSnapshot?
     private var apiObservedAt: Double?
+    public var confirmedAccountID: String? { apiObservedAt == nil ? nil : snapshot?.accountID }
     public private(set) var forecasts = LimitForecastHistory()
 
     public init() {}

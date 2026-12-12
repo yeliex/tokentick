@@ -21,6 +21,9 @@ public struct UsageSummary: Codable, Sendable, Equatable {
     public let unpricedTokens: Int64
     public let unpricedRecords: Int
     public let unattributedTokens: Int64
+    public var reportedTokens: Int64? {
+        totalTokens == 0 && records == 0 ? nil : totalTokens
+    }
 
     private enum CodingKeys: String, CodingKey {
         case group, records, totalTokens, inputTokens, outputTokens, cachedInputTokens
@@ -54,6 +57,32 @@ public struct UsageSummary: Codable, Sendable, Equatable {
 }
 
 extension UsageSummary {
+    public static func combinedEstimate(local: Int64?, cloudAmount: Int64?) -> Int64? {
+        CloudUsageDay.add(local, cloudAmount)
+    }
+
+    static func addingCloud(_ cloud: CloudModelUsage, to local: Self?, group: String?) -> Self {
+        let add = CloudUsageDay.add
+        return Self(group: group, records: local?.records ?? 0,
+            totalTokens: add(local?.totalTokens, cloud.tokens) ?? 0,
+            inputTokens: add(local?.inputTokens, cloud.input),
+            outputTokens: add(local?.outputTokens, cloud.output),
+            cachedInputTokens: add(local?.cachedInputTokens, cloud.cached),
+            cacheWriteInputTokens: local?.cacheWriteInputTokens,
+            reasoningOutputTokens: local?.reasoningOutputTokens,
+            knownAmountNanoUSD: combinedEstimate(local: local?.knownAmountNanoUSD, cloudAmount: cloud.amountNanoUSD),
+            apiKnownAmountNanoUSD: combinedEstimate(local: local?.apiKnownAmountNanoUSD, cloudAmount: cloud.amountNanoUSD),
+            apiUnpricedRecords: local?.apiUnpricedRecords ?? 0,
+            inputAmountNanoUSD: local?.inputAmountNanoUSD,
+            outputAmountNanoUSD: local?.outputAmountNanoUSD,
+            cacheReadAmountNanoUSD: local?.cacheReadAmountNanoUSD,
+            cacheWriteAmountNanoUSD: local?.cacheWriteAmountNanoUSD,
+            completeAmountNanoUSD: nil,
+            unpricedTokens: local?.unpricedTokens ?? 0,
+            unpricedRecords: local?.unpricedRecords ?? 0,
+            unattributedTokens: local?.unattributedTokens ?? 0)
+    }
+
     init(row: Row) {
         self.init(group: row["group_value"], records: row["records"], totalTokens: row["total_tokens"],
             inputTokens: row["input_tokens"], outputTokens: row["output_tokens"],

@@ -53,9 +53,10 @@ struct APIAmountNote: View {
     let estimate: Int64?
     let api: Int64?
     var font: Font = .caption
+    var showsEqualAmount = false
 
     var body: some View {
-        if let amount = UsageFormatting.differingAPIAmount(estimate, api) {
+        if let amount = showsEqualAmount ? api : UsageFormatting.differingAPIAmount(estimate, api) {
             Text(String(localized: "\(UsageFormatting.money(amount)) API"))
                 .font(font).monospacedDigit().foregroundStyle(.secondary)
         }

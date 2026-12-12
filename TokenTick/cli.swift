@@ -71,9 +71,8 @@ struct TokenTickCommand {
                     account: options.account, limitID: options.limitID, limit: options.limit, offset: options.offset)))
             case "api-usage":
                 let store = try UsageStore(databaseURL: options.database)
-                let report = try await CodexAPIClient.synchronize(store: store, executable: options.codexExecutable, codexHome: options.codexHome)
-                try printJSON(APIUsageOutput(rows: store.apiDailyUsage(limit: options.limit)))
-                if report.issue != nil { exit(1) }
+                let accountID: String? = if case .account(let id) = options.account { id } else { nil }
+                try printJSON(APIUsageOutput(rows: store.cloudUsageDays(accountID: accountID, limit: options.limit)))
             case "status": try printJSON(UsageStore(databaseURL: options.database).status())
             default: throw CommandError.invalid("Unsupported command.")
             }
@@ -89,16 +88,8 @@ struct TokenTickCommand {
     }
 
     private struct APIUsageOutput: Encodable {
-        let timezone: String? = nil
-        let includedInLocalTotals = false
-        let rows: [APIDailyBucket]
-        enum CodingKeys: String, CodingKey { case timezone, includedInLocalTotals, rows }
-        func encode(to encoder: any Encoder) throws {
-            var values = encoder.container(keyedBy: CodingKeys.self)
-            try values.encode(timezone, forKey: .timezone)
-            try values.encode(includedInLocalTotals, forKey: .includedInLocalTotals)
-            try values.encode(rows, forKey: .rows)
-        }
+        let timezone = "UTC"
+        let rows: [CloudUsageDay]
     }
 
     private static func printJSON<T: Encodable>(_ value: T) throws {
@@ -163,7 +154,7 @@ struct TokenTickCommand {
                 index += 1
                 switch option {
                 case "--database": database = URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
-                case "--codex-bin" where ["sync-api", "current-limits", "sync", "api-usage"].contains(command):
+                case "--codex-bin" where ["sync-api", "current-limits", "sync"].contains(command):
                     codexExecutable = URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
                 case "--scope" where command == "sync":
                     guard let scope = SynchronizationScope(rawValue: value) else { throw CommandError.invalid("Sync scope must be all, local, prices, api, or remote.") }
@@ -188,7 +179,7 @@ struct TokenTickCommand {
                     timezone = value
                 case "--from" where ["usage", "records", "limits"].contains(command): fromDate = value
                 case "--through" where ["usage", "records", "limits"].contains(command): throughDate = value
-                case "--account" where ["usage", "records", "limits"].contains(command):
+                case "--account" where ["usage", "records", "limits", "api-usage"].contains(command):
                     guard account == .all, !value.isEmpty else { throw CommandError.invalid("Account filters cannot be repeated or empty.") }
                     account = .account(value)
                 case "--offset" where ["usage", "records", "limits"].contains(command):
@@ -228,8 +219,8 @@ struct TokenTickCommand {
       prices        Read historical prices (JSON), --limit 100
       sync-prices   Fetch models.dev prices (one successful refresh per day)
       reprice       Recalculate costs using prices for each usage date
-      sync-api      Refresh API data and update completed weekly cycles
-      api-usage     Fetch daily totals and in-memory reference differences
+      sync-api      Refresh current limits and update completed weekly cycles
+      api-usage     Read stored cloud usage by UTC day (JSON)
       limits        Read completed weekly windows and their last observed percentages
       current-limits Fetch all current limits (JSON)
       status        Read source status, timezone, fact/cache revisions, and row counts
@@ -238,7 +229,8 @@ struct TokenTickCommand {
 
     Common options: --database <SQLite path>, --json
     Codex directory: current CODEX_HOME, falling back to ~/.codex.
-    sync-api/current-limits/sync/api-usage: --codex-bin <Codex executable path>
+    sync-api/current-limits/sync: --codex-bin <Codex executable path>
+    api-usage: --account <account ID> --limit 100
     usage/records: --from YYYY-MM-DD --through YYYY-MM-DD (inclusive)
                   --timezone <IANA timezone> --offset 0
                   --account <account ID> or --unknown-account

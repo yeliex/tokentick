@@ -256,6 +256,7 @@ struct AccountScopeControl: View {
     @Binding var account: UsageAccountScope
     var accounts: [String] = []
     var currentAccount: String?
+    var includesUnknown = false
     private var available: [String] {
         var result = Set(accounts)
         if let currentAccount { result.insert(currentAccount) }
@@ -271,11 +272,14 @@ struct AccountScopeControl: View {
                         Text(id == currentAccount ? String(localized: "Current account") : String(localized: "Account · ") + String(id.suffix(8)))
                             .help(id).tag(UsageAccountScope.account(id))
                     }
+                    if includesUnknown {
+                        Text(String(localized: "Unknown account")).tag(UsageAccountScope.unknown)
+                    }
                 }.labelsHidden().fixedSize()
             }
         }
         .onChange(of: available, initial: true) {
-            if account == .unknown || available.count <= 1 { account = .all }
+            if available.count <= 1 || (!includesUnknown && account == .unknown) { account = .all }
         }
     }
 }

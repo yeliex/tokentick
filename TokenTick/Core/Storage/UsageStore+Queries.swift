@@ -122,6 +122,19 @@ public struct UsageFilterOptions: Sendable, Equatable {
 }
 
 extension UsageStore {
+    public func usageAccountIDs(includeCloud: Bool) throws -> [String] {
+        try pool.read { try Self.readUsageAccountIDs($0, includeCloud: includeCloud) }
+    }
+
+    private static func readUsageAccountIDs(_ db: Database, includeCloud: Bool) throws -> [String] {
+        try String.fetchAll(db, sql: """
+            SELECT account_id FROM usage WHERE account_id IS NOT NULL
+            UNION SELECT account_id FROM weekly_limit_cycles WHERE account_id IS NOT NULL
+            \(includeCloud ? "UNION SELECT account_id FROM cloud_usage" : "")
+            ORDER BY account_id
+            """)
+    }
+
     /// Load options independently of selected values so a filter cannot hide alternative choices.
     public func usageFilterOptions(_ query: UsageQuery = UsageQuery()) throws -> UsageFilterOptions {
         try query.validate()
@@ -154,11 +167,7 @@ extension UsageStore {
             let devices = try String.fetchAll(db, sql: "SELECT DISTINCT device FROM usage ORDER BY device")
             let models = try String.fetchAll(db, sql: "SELECT DISTINCT u.model FROM usage u WHERE \(predicate) AND u.model IS NOT NULL ORDER BY u.model", arguments: arguments)
             let projects = try String.fetchAll(db, sql: "SELECT DISTINCT t.project_name FROM usage u JOIN threads t ON t.thread_id = u.thread_id AND t.device = u.device WHERE \(predicate) AND t.project_name IS NOT NULL ORDER BY t.project_name", arguments: arguments)
-            let accounts = try String.fetchAll(db, sql: """
-                SELECT account_id FROM usage WHERE account_id IS NOT NULL
-                UNION SELECT account_id FROM weekly_limit_cycles WHERE account_id IS NOT NULL
-                ORDER BY account_id
-                """)
+            let accounts = try Self.readUsageAccountIDs(db, includeCloud: false)
             return UsageFilterOptions(devices: devices, models: models, projects: projects, accounts: accounts)
         }
     }

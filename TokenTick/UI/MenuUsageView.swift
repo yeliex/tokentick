@@ -27,31 +27,23 @@ struct MenuUsageView: View {
             report(for: period).map { (period, $0) }
         })
         VStack(alignment: .leading, spacing: 14) {
-            if !reports.isEmpty {
+            if error == nil || !reports.isEmpty {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 14) {
                     ForEach(periods) { period in
                         let report = reports[period]
                         if period == .week {
                             let query = report?.query ?? app.overviewQuery(for: .week)
+                            let title = app.weekRange == .lastSevenDays ? String(localized: "Last 7 days") : app.weekRange.title
                             Button(action: app.advanceWeekRange) {
-                                usageTile(total: report?.total, loading: report == nil) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                                        Text(app.weekRange == .lastSevenDays ? String(localized: "Last 7 days") : app.weekRange.title)
-                                        if query.filters.usesCycleTurnDates, let start = query.filters.occurredFrom {
-                                            let style = Date.FormatStyle(timeZone: TimeZone(identifier: timezone) ?? .current)
-                                                .month(.abbreviated).day().hour().minute()
-                                            Text("since \(Date(timeIntervalSince1970: start).formatted(style))").foregroundStyle(.tertiary)
-                                        }
-                                        Spacer(minLength: 0)
-                                        Image(systemName: "arrow.triangle.2.circlepath").imageScale(.small).fixedSize()
-                                    }
-                                }
-                            }.buttonStyle(.plain).help(String(localized: "Switch usage period"))
+                                usageTile(title, total: report?.total, loading: report == nil,
+                                          cycleStart: query.filters.usesCycleTurnDates ? query.filters.occurredFrom : nil)
+                            }.buttonStyle(.plain)
+                                .help(String(localized: "Switch usage period"))
+                                .accessibilityHint(String(localized: "Switch usage period"))
                         } else {
+                            let title = period == .day ? String(localized: "Today") : String(localized: "Last \(period.title)")
                             Button(action: openOverview) {
-                                usageTile(total: report?.total, loading: report == nil) {
-                                    Text(period == .day ? String(localized: "Today") : String(localized: "Last \(period.title)"))
-                                }
+                                usageTile(title, total: report?.total, loading: report == nil)
                             }.buttonStyle(.plain)
                         }
                     }
@@ -61,8 +53,6 @@ struct MenuUsageView: View {
                         .simultaneousGesture(TapGesture().onEnded { openOverview() })
                         .accessibilityAction(named: Text(String(localized: "Overview")), openOverview)
                 }
-            } else if error == nil {
-                ProgressView(String(localized: "Loading usage…")).frame(maxWidth: .infinity, minHeight: 180)
             }
             if let error {
                 Text(String(localized: "Unable to load usage")).font(.headline)
@@ -97,17 +87,30 @@ struct MenuUsageView: View {
         }
     }
 
-    private func usageTile(total: UsageSummary?, loading: Bool = false,
-                           @ViewBuilder title: () -> some View) -> some View {
+    private func usageTile(_ title: String, total: UsageSummary?, loading: Bool, cycleStart: Double? = nil) -> some View {
         let amount = total?.knownAmountNanoUSD
-        let tokenCount = total?.totalTokens
+        let tokenCount = total?.reportedTokens
         let apiAmount = total?.apiKnownAmountNanoUSD
         let tokens = UsageFormatting.tokens(tokenCount) + " Tokens"
+        let showsTokensAsPrimary = app.selectedUsageSource == .cloud && amount == nil && tokenCount != nil
         return VStack(alignment: .leading, spacing: 4) {
-            title().font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(title).layoutPriority(1)
+                if let cycleStart {
+                    let style = Date.FormatStyle(timeZone: TimeZone(identifier: timezone) ?? .current)
+                        .month(.defaultDigits).day(.defaultDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+                    Text(Date(timeIntervalSince1970: cycleStart), format: style).font(.caption2).foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 2)
+                if app.cloudUsageEnabled {
+                    Text(app.selectedUsageSource.title).font(.caption2).fixedSize()
+                }
+            }.font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             if loading {
                 ProgressView().controlSize(.small).frame(height: 22, alignment: .leading)
                     .accessibilityLabel(String(localized: "Loading usage…"))
+            } else if showsTokensAsPrimary {
+                Text(UsageFormatting.tokens(tokenCount)).font(.system(size: 18, weight: .semibold))
             } else {
                 Text(UsageFormatting.money(amount)).font(.system(size: 18, weight: .semibold))
             }
@@ -120,7 +123,9 @@ struct MenuUsageView: View {
                         Text(verbatim: "\(tokens) • \(UsageFormatting.compactMoney(api)) API")
                             .lineLimit(1).minimumScaleFactor(0.8)
                     }
-                } else { Text(verbatim: tokens) }
+                } else {
+                    Text(verbatim: showsTokensAsPrimary ? "Tokens" : tokens)
+                }
             }.font(.caption).foregroundStyle(.secondary)
                 .help(UsageFormatting.exactTokens(tokenCount))
         }.monospacedDigit().frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -134,7 +139,8 @@ struct MenuUsageView: View {
         let selected = hoveredDate.flatMap { date in
             report.trend.first { calendar.isDate($0.date, inSameDayAs: date) }
         }
-        let tokenMaximum = max(1, report.trend.map { Double($0.summary.totalTokens) }.max() ?? 0)
+        let tokenPeak = report.trend.compactMap(\.summary.reportedTokens).max()
+        let tokenMaximum = max(1, Double(tokenPeak ?? 0))
         let moneyMaximum = max(0.01, report.trend.compactMap { $0.summary.knownAmountNanoUSD.map { Double($0) / 1_000_000_000 } }.max() ?? 0)
         let hasMoney = report.trend.contains { $0.summary.knownAmountNanoUSD != nil }
         // Rolling ranges include partial boundary days; average over elapsed time, including idle periods.
@@ -146,19 +152,24 @@ struct MenuUsageView: View {
                 Text(String(localized: "Last 30 days")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Text(String(localized: "Peak")).foregroundStyle(.secondary)
-                Text(UsageFormatting.tokens(report.trend.map { $0.summary.totalTokens }.max()))
+                Text(UsageFormatting.tokens(tokenPeak))
                     .foregroundStyle(UsageChartColors.tokens)
                 Text("/").foregroundStyle(.secondary)
                 Text(report.trend.compactMap { $0.summary.knownAmountNanoUSD }.max().map {
                     "$" + (Double($0) / 1_000_000_000).formatted(.number.notation(.compactName).precision(.fractionLength(0)).locale(Locale(identifier: "en_US")))
                 } ?? "—").foregroundStyle(UsageChartColors.money)
+                if app.cloudUsageEnabled {
+                    Text(report.source.title).foregroundStyle(.secondary).fixedSize()
+                }
             }.font(.caption2).monospacedDigit()
             Chart {
-                RuleMark(y: .value(String(localized: "Daily average tokens"), tokenMean))
-                    .foregroundStyle(UsageChartColors.tokens.opacity(0.6))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                    .accessibilityLabel(String(localized: "Daily average tokens"))
-                    .accessibilityValue(tokenMean.formatted(.number.notation(.compactName).locale(Locale(identifier: "en_US"))))
+                if tokenPeak != nil {
+                    RuleMark(y: .value(String(localized: "Daily average tokens"), tokenMean))
+                        .foregroundStyle(UsageChartColors.tokens.opacity(0.6))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        .accessibilityLabel(String(localized: "Daily average tokens"))
+                        .accessibilityValue(tokenMean.formatted(.number.notation(.compactName).locale(Locale(identifier: "en_US"))))
+                }
                 if hasMoney {
                     RuleMark(y: .value(String(localized: "Daily average cost"), moneyMean / moneyMaximum * tokenMaximum))
                         .foregroundStyle(UsageChartColors.money.opacity(0.6))
@@ -167,26 +178,27 @@ struct MenuUsageView: View {
                         .accessibilityValue(moneyMean.formatted(.currency(code: "USD")))
                 }
                 ForEach(report.trend) { point in
-                BarMark(x: .value(String(localized: "Date"), point.date, unit: .day),
-                        y: .value("Tokens", Double(point.summary.totalTokens)))
-                    .foregroundStyle(UsageChartColors.tokens.opacity(selected == nil || selected?.id == point.id ? 0.8 : 0.35))
-                    .cornerRadius(2)
-                    .accessibilityLabel(point.date.formatted(.dateTime.month().day()))
-                    .accessibilityValue(UsageFormatting.exactTokens(point.summary.totalTokens) + " Tokens")
-                if let amount = point.summary.knownAmountNanoUSD {
-                    // Break the line at missing amounts so unknown values do not imply a continuous trend.
-                    let segment = report.trend.prefix { $0.date < point.date }.filter { $0.summary.knownAmountNanoUSD == nil }.count
-                    LineMark(x: .value(String(localized: "Date"), point.date, unit: .day),
-                             y: .value(String(localized: "Cost"), Double(amount) / 1_000_000_000 / moneyMaximum * tokenMaximum),
-                             series: .value(String(localized: "Cost segment"), segment))
-                        .foregroundStyle(UsageChartColors.money).lineStyle(StrokeStyle(lineWidth: 1.5))
-                        .accessibilityLabel(point.date.formatted(.dateTime.month().day()))
-                        .accessibilityValue(UsageFormatting.money(amount))
-                    PointMark(x: .value(String(localized: "Date"), point.date, unit: .day),
-                              y: .value(String(localized: "Cost"), Double(amount) / 1_000_000_000 / moneyMaximum * tokenMaximum))
-                        .foregroundStyle(UsageChartColors.money).symbolSize(6)
-                        .accessibilityHidden(true)
-                }
+                    if let tokens = point.summary.reportedTokens {
+                        BarMark(x: .value(String(localized: "Date"), point.date, unit: .day), y: .value("Tokens", Double(tokens)))
+                            .foregroundStyle(UsageChartColors.tokens.opacity(selected == nil || selected?.id == point.id ? 0.8 : 0.35))
+                            .cornerRadius(2)
+                            .accessibilityLabel(point.date.formatted(.dateTime.month().day()))
+                            .accessibilityValue(UsageFormatting.exactTokens(tokens) + " Tokens")
+                    }
+                    if let amount = point.summary.knownAmountNanoUSD {
+                        // Break the line at missing amounts so unknown values do not imply a continuous trend.
+                        let segment = report.trend.prefix { $0.date < point.date }.filter { $0.summary.knownAmountNanoUSD == nil }.count
+                        LineMark(x: .value(String(localized: "Date"), point.date, unit: .day),
+                                 y: .value(String(localized: "Cost"), Double(amount) / 1_000_000_000 / moneyMaximum * tokenMaximum),
+                                 series: .value(String(localized: "Cost segment"), segment))
+                            .foregroundStyle(UsageChartColors.money).lineStyle(StrokeStyle(lineWidth: 1.5))
+                            .accessibilityLabel(point.date.formatted(.dateTime.month().day()))
+                            .accessibilityValue(UsageFormatting.money(amount))
+                        PointMark(x: .value(String(localized: "Date"), point.date, unit: .day),
+                                  y: .value(String(localized: "Cost"), Double(amount) / 1_000_000_000 / moneyMaximum * tokenMaximum))
+                            .foregroundStyle(UsageChartColors.money).symbolSize(6)
+                            .accessibilityHidden(true)
+                    }
                 }
                 if let selected {
                     RuleMark(x: .value(String(localized: "Selected date"), selected.date, unit: .day))
@@ -219,10 +231,12 @@ struct MenuUsageView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(selected.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: calendar.timeZone)))
                             .fontWeight(.medium)
-                        Text("\(UsageFormatting.tokens(selected.summary.totalTokens)) Tokens")
-                            .foregroundStyle(UsageChartColors.tokens)
-                        Text(UsageFormatting.money(selected.summary.knownAmountNanoUSD))
-                            .foregroundStyle(UsageChartColors.money)
+                        if selected.summary.reportedTokens != nil || report.source != .cloud {
+                            Text("\(UsageFormatting.tokens(selected.summary.reportedTokens)) Tokens").foregroundStyle(UsageChartColors.tokens)
+                        }
+                        if selected.summary.knownAmountNanoUSD != nil || report.source != .cloud {
+                            Text(UsageFormatting.money(selected.summary.knownAmountNanoUSD)).foregroundStyle(UsageChartColors.money)
+                        }
                         APIAmountNote(estimate: selected.summary.knownAmountNanoUSD, api: selected.summary.apiKnownAmountNanoUSD, font: .caption2)
                     }
                     .font(.caption2).monospacedDigit()

@@ -18,12 +18,15 @@ enum WeekRange: String {
 struct OverviewUsageRequest: Hashable {
     let period: OverviewPeriod
     let revision: Int
+    let cloudRevision: Int?
     let query: UsageQuery
     let selection: UsageQuery
     let sections: OverviewReport.Sections
+    let source: UsageSourceScope
 
     func covers(_ other: Self) -> Bool {
-        revision == other.revision && query == other.query && sections.rawValue >= other.sections.rawValue
+        revision == other.revision && cloudRevision == other.cloudRevision && source == other.source
+            && query == other.query && sections.rawValue >= other.sections.rawValue
     }
 }
 
@@ -32,10 +35,43 @@ final class ApplicationModel {
     private(set) var store: UsageStore?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var automatic: AutomaticSyncController?
+    @ObservationIgnored private var cloudMonitor: Task<Void, Never>?
+    @ObservationIgnored private var cloudSchedule = CloudUsageSchedule()
     private var started = false
     let storage = CodexStorageModel()
     let devices = RemoteDevicesModel()
     var selectedAccount: UsageAccountScope = .all
+    var cloudUsageEnabled = UserDefaults.standard.bool(forKey: "cloudUsageEnabled") {
+        didSet {
+            guard cloudUsageEnabled != oldValue else { return }
+            UserDefaults.standard.set(cloudUsageEnabled, forKey: "cloudUsageEnabled")
+            cloudSchedule = CloudUsageSchedule()
+            configureCloudSync()
+            if !cloudUsageEnabled { validateLocalAccountSelection() }
+        }
+    }
+    private var preferredUsageSource = UserDefaults.standard.string(forKey: "usageSource")
+        .flatMap(UsageSourceScope.init(rawValue:)) ?? .combined
+    var selectedUsageSource: UsageSourceScope {
+        get { cloudUsageEnabled ? preferredUsageSource : .local }
+        set {
+            preferredUsageSource = newValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: "usageSource")
+        }
+    }
+
+    private func validateLocalAccountSelection() {
+        guard let store, case .account(let id) = selectedAccount, id != currentLimits?.accountID else { return }
+        Task {
+            do {
+                let localAccounts = try await Task.detached(priority: .utility) {
+                    try store.usageAccountIDs(includeCloud: false)
+                }.value
+                if !cloudUsageEnabled, selectedAccount == .account(id), id != currentLimits?.accountID,
+                   !localAccounts.contains(id) { selectedAccount = .all }
+            } catch { AppTelemetry.capture(error, operation: "overview.accounts") }
+        }
+    }
     private var preferredWeekRange = UserDefaults.standard.string(forKey: "usageWeekRange")
         .flatMap(WeekRange.init(rawValue:)) ?? .lastSevenDays
     private(set) var usageAsOf = Date()
@@ -119,12 +155,15 @@ final class ApplicationModel {
                 selection.filters.occurredFrom = nil
             }
         }
-        return OverviewUsageRequest(period: period, revision: usageRefreshID, query: query,
-                                    selection: selection, sections: sections)
+        let source = selectedUsageSource
+        return OverviewUsageRequest(period: period, revision: usageRefreshID,
+                                    cloudRevision: source == .local ? nil : cloudUsageRevision, query: query,
+                                    selection: selection, sections: sections, source: source)
     }
 
     func overviewUsageReport(for request: OverviewUsageRequest, keepPreviousCycle: Bool = false) -> OverviewReport? {
         guard let cached = overviewUsage[request.period],
+              cached.request.source == request.source,
               cached.request.sections.rawValue >= request.sections.rawValue else { return nil }
         if cached.request.selection == request.selection { return cached.report }
         // The menu labels the old cycle with its own dates until the new result is ready.
@@ -135,8 +174,8 @@ final class ApplicationModel {
 
     func loadOverviewUsage(_ request: OverviewUsageRequest) async throws {
         let period = request.period
-        guard !Task.isCancelled, let store, request.revision == usageRefreshID,
-              request.query == overviewQuery(for: period) else { return }
+        guard !Task.isCancelled, let store,
+              request == overviewUsageRequest(for: period, sections: request.sections) else { return }
         if overviewUsage[period]?.request.covers(request) == true { return }
         if let active = overviewQueries[period], active.request.covers(request) {
             return try await active.task.value
@@ -144,14 +183,14 @@ final class ApplicationModel {
         overviewQueries[period]?.task.cancel()
         let task = Task { [self] in
             let worker = Task.detached(priority: request.sections == .all ? .userInitiated : .utility) {
-                try store.overviewReport(period: period, query: request.query, sections: request.sections)
+                try store.overviewReport(period: period, query: request.query, sections: request.sections, source: request.source)
             }
             defer {
                 if overviewQueries[period]?.request == request { overviewQueries[period] = nil }
             }
             let report = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             try Task.checkCancellation()
-            guard request.revision == usageRefreshID, request.query == overviewQuery(for: period) else { return }
+            guard request == overviewUsageRequest(for: period, sections: request.sections) else { return }
             if let cached = overviewUsage[period], cached.request.selection == request.selection,
                cached.request.sections == request.sections, cached.report.hasSameContent(as: report) {
                 overviewUsage[period]?.request = request
@@ -180,6 +219,8 @@ final class ApplicationModel {
     var error: String?
     var refreshID = 0
     var usageRefreshID = 0
+    private var cloudRevision = 0
+    var cloudUsageRevision: Int? { cloudUsageEnabled ? cloudRevision : nil }
     var automaticSyncIssue: String?
 
     func currentWeeklyWindow(for scope: UsageAccountScope) -> CurrentLimitWindow? {
@@ -216,8 +257,34 @@ final class ApplicationModel {
         }
         error = nil
         do {
-            let database = ProcessInfo.processInfo.environment["TOKENTICK_DATABASE"].map { URL(fileURLWithPath: $0) } ?? UsageStore.defaultDatabaseURL
-            store = try await Task.detached(priority: .utility) { try UsageStore(databaseURL: database) }.value
+            let environment = ProcessInfo.processInfo.environment
+            let database = environment["TOKENTICK_DATABASE"].map { URL(fileURLWithPath: $0) } ?? UsageStore.defaultDatabaseURL
+            #if DEBUG
+            let importPreview = environment["TOKENTICK_CLOUD_PREVIEW"] == "1"
+            let restorePreviewCycle = (importPreview || environment["TOKENTICK_AUTOSYNC"] == "0")
+                && currentWeeklyWindow(for: .all) != nil
+            #endif
+            store = try await Task.detached(priority: .utility) {
+                let store = try UsageStore(databaseURL: database)
+                #if DEBUG
+                if restorePreviewCycle {
+                    // Offline previews can show a cached cycle without starting a local scan.
+                    do { try store.restoreWeeklyWindows() }
+                    catch { AppTelemetry.capture(error, operation: "limits.restore_cycle") }
+                }
+                if importPreview {
+                    do {
+                        let directory = database.deletingLastPathComponent()
+                        if let days = try CloudUsageClient.readPreview(directory: directory), let account = days.first?.accountID {
+                            try store.saveCloudUsage(accountID: account, days: days, fetchedAt: .now)
+                        }
+                    } catch {
+                        AppTelemetry.capture(error, operation: "cloud_usage.preview")
+                    }
+                }
+                #endif
+                return store
+            }.value
             await refresh()
             checkLoginEnvironment()
             monitorLoginEnvironment()
@@ -246,6 +313,41 @@ final class ApplicationModel {
         let controller = AutomaticSyncController(app: self)
         automatic = controller
         controller.start()
+    }
+
+    private func configureCloudSync() {
+        cloudMonitor?.cancel()
+        cloudMonitor = nil
+        guard cloudUsageEnabled, automatic != nil, let accountID = limitSession.confirmedAccountID else { return }
+        cloudMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                guard self != nil else { return }
+                await self?.refreshCloudUsage(accountID: accountID)
+                let next = CloudUsageSchedule.nextCheck(after: .now)
+                do { try await Task.sleep(for: .seconds(next.timeIntervalSinceNow)) } catch { return }
+            }
+        }
+    }
+
+    private func refreshCloudUsage(accountID: String) async {
+        let now = Date()
+        guard cloudUsageEnabled, let store, accountID == limitSession.confirmedAccountID,
+              cloudSchedule.beginIfDue(accountID: accountID, now: now) else { return }
+        do {
+            let previous = try store.cloudUsageSyncPosition(accountID: accountID)
+            let home = LocalUsageScanner.defaultCodexHome
+            let batch = try await CloudUsageClient.fetch(codexHome: home,
+                accountID: accountID, dates: CloudUsageClient.requestRange(now: now, previous: previous))
+            try Task.checkCancellation()
+            let write = Task.detached(priority: .utility) {
+                try store.saveCloudUsage(accountID: accountID, days: batch.days, fetchedAt: now, through: batch.through)
+            }
+            let changed = try await withTaskCancellationHandler { try await write.value } onCancel: { write.cancel() }
+            if changed { cloudRevision += 1 }
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { AppTelemetry.capture(error, operation: "cloud_usage.refresh") }
+        }
     }
 
     func synchronize(_ scope: SynchronizationScope = .all, localDirectories: [String]? = nil) {
@@ -337,7 +439,9 @@ final class ApplicationModel {
         checkLoginEnvironment()
         isRefreshingAPI = false
         guard generation == limitSession.generation else { return }
+        let previousAccount = limitSession.confirmedAccountID
         let accepted = limitSession.acceptAPI(snapshot, generation: generation, now: Date().timeIntervalSince1970)
+        if previousAccount != limitSession.confirmedAccountID { configureCloudSync() }
         if accepted, let snapshot {
             await resetReminders.receive(snapshot)
         }
@@ -355,6 +459,7 @@ final class ApplicationModel {
         guard stamp != loginStamp else { return false }
         loginStamp = stamp
         limitSession.invalidate()
+        configureCloudSync()
         resetReminders.invalidate()
         return true
     }

@@ -9,7 +9,7 @@ final class LimitsPageState {
     var customFrom = Date()
     var customThrough = Date()
     var account = UsageAccountScope.all
-    var accounts: [String] = []
+    var accountOptions: (includeCloud: Bool, ids: [String])?
     var page = 0
     var selectedWindow: String?
     var windows: [WeeklyLimitWindow] = []
@@ -17,9 +17,23 @@ final class LimitsPageState {
     var loadedQuery: LimitQuery?
     var error: String?
     var retry = 0
-    var currentUsage: WeeklyLimitWindow?
+    var currentUsage: WeeklyCycleUsage?
     var currentUsageError: String?
     var currentUsageLoading = false
+    fileprivate var historyCloud: HistoryCloudResult?
+}
+
+private struct HistoryCloudCycle: Hashable {
+    let id: String
+    let account: String
+    let start: Double
+    let end: Double
+}
+
+private struct HistoryCloudResult: Equatable {
+    let cycle: HistoryCloudCycle
+    let usage: UsageSummary?
+    var error: String?
 }
 
 struct LimitsView: View {
@@ -37,21 +51,46 @@ struct LimitsView: View {
     private var query: LimitQuery { var value = criteria; value.offset = state.page * 100; return value }
     private struct Request: Hashable { let query: LimitQuery; let refresh: Int; let retry: Int }
     private var request: Request { Request(query: query, refresh: app.refreshID, retry: state.retry) }
+    private var accountRefresh: [Int?] { [app.refreshID, app.usageRefreshID, app.cloudUsageRevision] }
     private var currentWindow: CurrentLimitWindow? {
         app.currentWeeklyWindow(for: state.account)
     }
     private var currentSelection: String? {
         currentWindow.flatMap { _ in app.currentLimits?.accountID.map { "current:" + $0 } }
     }
-    private struct CurrentRequest: Hashable { let account: String?; let reset: Int64?; let refresh: Int; let retry: Int }
+    private struct CurrentRequest: Hashable {
+        let account: String?
+        let reset: Int64?
+        let refresh: Int
+        let usageRefresh: Int
+        let cloudRevision: Int?
+        let retry: Int
+    }
     private var currentRequest: CurrentRequest {
         CurrentRequest(account: currentWindow == nil ? nil : app.currentLimits?.accountID,
-                       reset: currentWindow?.resetsAt, refresh: app.refreshID, retry: state.retry)
+                       reset: currentWindow?.resetsAt, refresh: app.refreshID,
+                       usageRefresh: app.usageRefreshID, cloudRevision: app.cloudUsageRevision, retry: state.retry)
     }
-    private var currentUsage: WeeklyLimitWindow? {
-        guard let usage = state.currentUsage, usage.id == currentSelection,
-              usage.scheduledResetAt == currentWindow?.resetsAt else { return nil }
+    private var currentUsage: WeeklyCycleUsage? {
+        guard let usage = state.currentUsage, usage.local.id == currentSelection,
+              usage.local.scheduledResetAt == currentWindow?.resetsAt else { return nil }
         return usage
+    }
+    private struct HistoryCloudRequest: Hashable {
+        let cycle: HistoryCloudCycle
+        let usageRefresh: Int
+        let cloudRevision: Int
+        let retry: Int
+    }
+    private var historyCloudRequest: HistoryCloudRequest? {
+        guard let cloudRevision = app.cloudUsageRevision, let window = selectedHistoryWindow,
+              let account = window.accountID else { return nil }
+        return HistoryCloudRequest(cycle: HistoryCloudCycle(id: window.id, account: account, start: window.startedAtInferred, end: window.endsAt),
+                                   usageRefresh: app.usageRefreshID, cloudRevision: cloudRevision, retry: state.retry)
+    }
+    private var accounts: [String]? {
+        guard let options = state.accountOptions, options.includeCloud == app.cloudUsageEnabled else { return nil }
+        return options.ids
     }
     private var historyWindows: [WeeklyLimitWindow] {
         guard state.loadedQuery == query else { return [] }
@@ -60,6 +99,9 @@ struct LimitsView: View {
             return window.accountID != app.currentLimits?.accountID || abs(window.scheduledResetAt - reset) > 60
         }
     }
+    private var selectedHistoryWindow: WeeklyLimitWindow? {
+        historyWindows.first { $0.id == state.selectedWindow }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -67,8 +109,10 @@ struct LimitsView: View {
                 Spacer()
                 UsageDateFilter(period: $state.period, from: $state.customFrom, through: $state.customThrough,
                                 periods: [.month, .quarter, .year, .all], timezone: timezone)
-                AccountScopeControl(account: $state.account, accounts: state.accounts,
-                                    currentAccount: app.currentLimits?.accountID)
+                if let accounts {
+                    AccountScopeControl(account: $state.account, accounts: accounts,
+                                        currentAccount: app.currentLimits?.accountID)
+                }
             }
             if let error = state.error, currentWindow == nil {
                 ContentUnavailableView {
@@ -96,7 +140,7 @@ struct LimitsView: View {
                                             Text(String(localized: "Current cycle"))
                                             if let usage = currentUsage {
                                                 Text("•").foregroundStyle(.tertiary)
-                                                Text(shortDate(Double(usage.startedAtInferred)))
+                                                Text(shortDate(usage.local.startedAtInferred))
                                             }
                                         }.font(.callout.weight(.medium))
                                         HStack {
@@ -122,11 +166,11 @@ struct LimitsView: View {
                             ForEach(historyWindows) { window in
                                 VStack(alignment: .leading, spacing: 9) {
                                     HStack {
-                                        Text(shortDate(Double(window.startedAtInferred)))
+                                        Text(shortDate(window.startedAtInferred))
                                         Text("—").foregroundStyle(.tertiary)
                                         Text(shortDate(Double(window.endsAt)))
                                     }.font(.callout.weight(.medium))
-                                    if Set(state.accounts + [app.currentLimits?.accountID].compactMap { $0 }).count > 1 {
+                                    if Set((accounts ?? []) + [app.currentLimits?.accountID].compactMap { $0 }).count > 1 {
                                         Text(window.observedAccountIDs.map { id in
                                             id == app.currentLimits?.accountID ? String(localized: "Current account") : String(localized: "Account · ") + String(id.suffix(8))
                                         }.joined(separator: "、"))
@@ -162,14 +206,22 @@ struct LimitsView: View {
                         .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 18))
                     ScrollView {
                         if let window = currentWindow, state.selectedWindow == currentSelection {
-                            WeeklyCycleDetail(current: window, usage: currentUsage, timezone: timezone).padding(.vertical, 8)
+                            WeeklyCycleDetail(window: currentUsage?.local, current: window,
+                                              cloud: app.cloudUsageEnabled ? currentUsage?.cloud : nil, timezone: timezone)
+                                .padding(.vertical, 8)
                             if state.currentUsageLoading && currentUsage == nil { ProgressView() }
                             if let error = state.currentUsageError {
                                 Text(error).font(.caption).foregroundStyle(.secondary)
                                 Button(String(localized: "Retry")) { state.retry += 1 }
                             }
-                        } else if let window = historyWindows.first(where: { $0.id == state.selectedWindow }) {
-                            WeeklyCycleDetail(window: window, timezone: timezone).padding(.vertical, 8)
+                        } else if let window = selectedHistoryWindow {
+                            let cloud = state.historyCloud.flatMap { $0.cycle == historyCloudRequest?.cycle ? $0 : nil }
+                            WeeklyCycleDetail(window: window, current: nil, cloud: cloud?.usage, timezone: timezone)
+                                .padding(.vertical, 8)
+                            if let error = cloud?.error {
+                                Text(error).font(.caption).foregroundStyle(.secondary)
+                                Button(String(localized: "Retry")) { state.retry += 1 }
+                            }
                         } else {
                             ContentUnavailableView(String(localized: "Select a cycle"), systemImage: "calendar")
                         }
@@ -199,6 +251,7 @@ struct LimitsView: View {
         }
         .task(id: currentRequest) {
             let current = currentRequest
+            let includeCloud = current.cloudRevision != nil
             guard let store = app.store, let account = current.account, let reset = current.reset else {
                 state.currentUsage = nil
                 state.currentUsageError = nil
@@ -208,9 +261,10 @@ struct LimitsView: View {
             state.currentUsageLoading = true
             state.currentUsageError = nil
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try store.currentWeeklyLimitUsage(accountID: account, resetsAt: reset)
-                }.value
+                let worker = Task.detached(priority: .userInitiated) {
+                    try store.currentWeeklyCycleUsage(accountID: account, resetsAt: reset, includeCloud: includeCloud)
+                }
+                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, current == currentRequest else { return }
                 if state.currentUsage != result { state.currentUsage = result }
                 state.currentUsageError = nil
@@ -222,14 +276,45 @@ struct LimitsView: View {
                 state.currentUsageLoading = false
             }
         }
-        .task(id: app.refreshID) {
+        .task(id: historyCloudRequest) {
+            guard let store = app.store, let request = historyCloudRequest else {
+                state.historyCloud = nil
+                return
+            }
+            let cycle = request.cycle
+            if state.historyCloud?.cycle == cycle, state.historyCloud?.error != nil {
+                state.historyCloud?.error = nil
+            }
+            do {
+                let worker = Task.detached(priority: .utility) {
+                    try store.weeklyCycleCloudUsage(accountID: cycle.account, from: cycle.start, before: cycle.end)
+                }
+                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, request == historyCloudRequest else { return }
+                let cloud = HistoryCloudResult(cycle: cycle, usage: result)
+                if state.historyCloud != cloud { state.historyCloud = cloud }
+            } catch {
+                guard !Task.isCancelled, request == historyCloudRequest else { return }
+                AppTelemetry.capture(error, operation: "limits.history_usage")
+                let usage = state.historyCloud.flatMap { $0.cycle == cycle ? $0.usage : nil }
+                state.historyCloud = HistoryCloudResult(cycle: cycle, usage: usage, error: error.localizedDescription)
+            }
+        }
+        .task(id: accountRefresh) {
+            let refresh = accountRefresh
+            let includeCloud = app.cloudUsageEnabled
             guard let store = app.store else { return }
             do {
-                let options = try await Task.detached { try store.usageFilterOptions() }.value
-                guard !Task.isCancelled else { return }
-                if state.accounts != options.accounts { state.accounts = options.accounts }
+                let worker = Task.detached(priority: .utility) { try store.usageAccountIDs(includeCloud: includeCloud) }
+                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, refresh == accountRefresh else { return }
+                if !includeCloud, case .account(let id) = state.account,
+                   id != app.currentLimits?.accountID, !result.contains(id) {
+                    state.account = .all
+                }
+                if accounts != result { state.accountOptions = (includeCloud, result) }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, refresh == accountRefresh else { return }
                 AppTelemetry.capture(error, operation: "limits.filters")
                 state.error = error.localizedDescription
             }
@@ -251,14 +336,12 @@ struct LimitsView: View {
 private struct WeeklyCycleDetail: View {
     let window: WeeklyLimitWindow?
     let current: CurrentLimitWindow?
+    let cloud: UsageSummary?
     let timezone: TimeZone
-    init(window: WeeklyLimitWindow, timezone: TimeZone) {
-        self.window = window; self.current = nil; self.timezone = timezone
-    }
-    init(current: CurrentLimitWindow, usage: WeeklyLimitWindow?, timezone: TimeZone) {
-        self.window = usage; self.current = current; self.timezone = timezone
-    }
     private var percent: Double? { current?.usedPercent ?? window?.lastUsedPercent }
+    private var localEstimate: Int64? { window?.knownAmountNanoUSD ?? window?.amountNanoUSD }
+    private var localAPIEstimate: Int64? { window?.apiKnownAmountNanoUSD }
+    private var hasCloud: Bool { cloud?.reportedTokens != nil || cloud?.knownAmountNanoUSD != nil }
     private func date(_ value: Double) -> String { UsageFormatting.timestamp(value, timezone: timezone) }
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -267,13 +350,13 @@ private struct WeeklyCycleDetail: View {
                     Text(current == nil ? String(localized: "Cycle details") : String(localized: "Current cycle")).font(.title3.weight(.semibold))
                     if let current, let reset = current.resetsAt {
                         let expectedReset = String(localized: "Expected reset: \(date(Double(reset)))")
-                        Text(window.map { "\(date(Double($0.startedAtInferred))) — \(expectedReset)" } ?? expectedReset)
+                        Text(window.map { "\(date($0.startedAtInferred)) — \(expectedReset)" } ?? expectedReset)
                             .font(.caption).foregroundStyle(.secondary)
                         if Double(reset) <= context.date.timeIntervalSince1970 {
                             Text(String(localized: "Waiting for limit reset")).font(.caption).foregroundStyle(.secondary)
                         }
                     } else if let window {
-                        Text("\(date(Double(window.startedAtInferred))) — \(date(Double(window.endsAt)))")
+                        Text("\(date(window.startedAtInferred)) — \(date(window.endsAt))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if let window, window.resetKind == "early" {
@@ -301,21 +384,56 @@ private struct WeeklyCycleDetail: View {
                 Divider().padding(.vertical, 4)
                 HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(String(localized: "Local tokens")).font(.caption).foregroundStyle(.secondary)
-                        Text(UsageFormatting.tokens(window?.totalTokens)).font(.title3.weight(.semibold))
+                        Text(hasCloud ? "Tokens" : String(localized: "Local tokens")).font(.caption).foregroundStyle(.secondary)
+                        Text(UsageFormatting.tokens(CloudUsageDay.add(window?.totalTokens, cloud?.reportedTokens)))
+                            .font(.title3.weight(.semibold))
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 8) {
                         PricingEstimateLabel(title: String(localized: "Subscription estimate")).font(.caption)
-                        let estimate = window?.knownAmountNanoUSD ?? window?.amountNanoUSD
+                        let estimate = UsageSummary.combinedEstimate(local: localEstimate, cloudAmount: cloud?.knownAmountNanoUSD)
                         Text(UsageFormatting.money(estimate)).font(.title3.weight(.semibold))
-                        APIAmountNote(estimate: estimate, api: window?.apiKnownAmountNanoUSD)
+                        APIAmountNote(estimate: estimate, api: UsageSummary.combinedEstimate(local: localAPIEstimate, cloudAmount: cloud?.knownAmountNanoUSD), showsEqualAmount: true)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(String(localized: "Requests")).font(.caption).foregroundStyle(.secondary)
+                        Text(hasCloud ? String(localized: "Local requests") : String(localized: "Requests"))
+                            .font(.caption).foregroundStyle(.secondary)
                         Text(window?.requestCount.map { $0.formatted() } ?? "—").font(.title3.weight(.semibold))
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.monospacedDigit()
+                if let cloud, hasCloud {
+                    Divider()
+                    sourceUsage(cloud)
+                }
             }.usageSurface()
         }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sourceUsage(_ cloud: UsageSummary) -> some View {
+        Grid(alignment: .trailing, horizontalSpacing: 20, verticalSpacing: 9) {
+            GridRow {
+                Color.clear.frame(height: 0)
+                Text("Tokens")
+                Text(String(localized: "Subscription estimate"))
+            }.font(.caption).foregroundStyle(.secondary)
+            GridRow(alignment: .firstTextBaseline) {
+                Text(String(localized: "Codex Local")).frame(maxWidth: .infinity, alignment: .leading)
+                Text(UsageFormatting.tokens(window?.totalTokens)).monospacedDigit()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(UsageFormatting.money(localEstimate)).monospacedDigit()
+                    APIAmountNote(estimate: localEstimate, api: localAPIEstimate, showsEqualAmount: true)
+                }
+            }
+            GridRow(alignment: .firstTextBaseline) {
+                Text(String(localized: "Cloud usage")).frame(maxWidth: .infinity, alignment: .leading)
+                if let tokens = cloud.reportedTokens {
+                    Text(UsageFormatting.tokens(tokens)).monospacedDigit()
+                } else {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                }
+                if let amount = cloud.knownAmountNanoUSD {
+                    Text(UsageFormatting.money(amount)).monospacedDigit()
+                }
+            }
+        }
     }
 }

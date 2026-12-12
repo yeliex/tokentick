@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 extension UsageStore {
-    func restoreWeeklyWindows() throws {
+    public func restoreWeeklyWindows() throws {
         // Restore compact evidence from every file before resolving chronological transitions.
         let windows = try pool.read { db in
             let states = try String.fetchAll(db, sql: "SELECT parser_state_json FROM scan_files WHERE parser_state_json IS NOT NULL")

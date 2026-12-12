@@ -60,20 +60,7 @@ public struct CodexAPIClient: Sendable {
                 defer { session.close() }
                 operation = "api.limits"
                 let before: CodexRateLimits = try session.request("account/rateLimits/read")
-                var daily: CodexDailyUsage?
-                var issue: String?
-                operation = "api.daily_usage"
-                do {
-                    daily = try session.request("account/usage/read")
-                }
-                catch {
-                    try Task.checkCancellation()
-                    guard error is CodexAPIError || error is DecodingError else { throw error }
-                    issue = error.localizedDescription
-                    onDiagnostic?(session.diagnostic(error: error, operation: "api.daily_usage"))
-                }
-                operation = "api.limits"
-                // Email is display-only; failure to fetch it must not block limit or usage synchronization.
+                // Email is display-only; failure to fetch it must not block limit synchronization.
                 let account: CodexAccountResponse?
                 do { account = try session.request("account/read", params: ["refreshToken": false]) }
                 catch {
@@ -81,24 +68,24 @@ public struct CodexAPIClient: Sendable {
                     account = nil
                     onDiagnostic?(session.diagnostic(error: error, operation: "api.account_profile", warning: true))
                 }
-                // Bracket accountless daily buckets with account-bearing observations to detect login changes.
+                // Verify that the display email and the latest limits belong to the same login.
                 let after: CodexRateLimits = try session.request("account/rateLimits/read")
+                var issue: String?
                 if before.accountId != after.accountId {
-                    daily = nil
                     onDiagnostic?(SynchronizationDiagnostic(operation: "api.account", reason: "account_changed", warning: true))
-                    issue = String(localized: "The account changed during the request. These daily buckets were discarded.", bundle: .module)
+                    issue = String(localized: "The account changed during the request.", bundle: .module)
                 }
                 try Task.checkCancellation()
                 let observedAt = Date()
                 operation = "api.validation"
-                let report = try UsageStore.prepareAPIObservation(limits: after, daily: daily, observedAt: observedAt, issue: issue,
+                let report = try UsageStore.prepareAPIObservation(limits: after, observedAt: observedAt, issue: issue,
                                                     limitsSourceJSON: session.lastResponseJSON,
                                                     accountEmail: account?.subscriptionEmail(before: before, after: after))
                 // Display validated limits before waiting for the log scanner's database write lock.
                 await onCurrentLimits?(report.currentLimits)
                 try Task.checkCancellation()
                 operation = "api.storage"
-                try store.saveAPIObservation(report, daily: daily, observedAt: observedAt)
+                try store.saveAPIObservation(report, observedAt: observedAt)
                 return report
             } catch {
                 try Task.checkCancellation()
@@ -124,7 +111,7 @@ enum CodexAPIError: Error, LocalizedError {
         case .invalidResponse: String(localized: "Codex app-server returned an unrecognized protocol response.", bundle: .module)
         case .oversizedResponse: String(localized: "The Codex statistics response exceeds the 4 MiB limit.", bundle: .module)
         case .rpc(let code, _): String(localized: "The Codex statistics API returned error \(code). Existing history was kept.", bundle: .module)
-        case .invalidStatistics: String(localized: "Codex statistics contain invalid dates, duplicate daily buckets, or invalid values. No data was written.", bundle: .module)
+        case .invalidStatistics: String(localized: "Codex returned invalid limit data. No data was written.", bundle: .module)
         }
     }
 }
@@ -199,9 +186,10 @@ final class CodexAPISession {
         }
     }
 
-    func request<Result: Decodable>(_ method: String, params: [String: Any] = [:]) throws -> Result {
-        // Only protocol method names are retained; request parameters and response contents are excluded.
-        lastRequestMethod = ["initialize", "account/rateLimits/read", "account/usage/read", "account/read"].contains(method) ? method : nil
+    func request<Result: Decodable>(_ method: String, params: [String: Any] = [:],
+                                    captureResponse: Bool = true) throws -> Result {
+        // Diagnostics include only the allowlisted method name.
+        lastRequestMethod = ["initialize", "account/rateLimits/read", "account/read"].contains(method) ? method : nil
         let startedAt = ProcessInfo.processInfo.systemUptime
         durationMilliseconds = nil
         defer { durationMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000) }
@@ -216,11 +204,15 @@ final class CodexAPISession {
                 buffer.removeSubrange(...newline)
                 guard let header = try? JSONDecoder().decode(Header.self, from: line) else { throw CodexAPIError.invalidResponse }
                 guard header.id == nextID else { continue }
-                if let error = header.error { throw CodexAPIError.rpc(error.code, message: error.message) }
-                let response = try JSONDecoder().decode(Response<Result>.self, from: line)
-                guard let envelope = try JSONSerialization.jsonObject(with: line) as? [String: Any],
-                      let result = envelope["result"] else { throw CodexAPIError.invalidResponse }
-                lastResponseJSON = String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self)
+                if let error = header.error { throw CodexAPIError.rpc(error.code, message: captureResponse ? error.message : nil) }
+                let response: Response<Result>
+                do { response = try JSONDecoder().decode(Response<Result>.self, from: line) }
+                catch where !captureResponse { throw CodexAPIError.invalidResponse }
+                if captureResponse {
+                    guard let envelope = try JSONSerialization.jsonObject(with: line) as? [String: Any],
+                          let result = envelope["result"] else { throw CodexAPIError.invalidResponse }
+                    lastResponseJSON = String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self)
+                }
                 return response.result
             }
             var descriptor = pollfd(fd: output.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)

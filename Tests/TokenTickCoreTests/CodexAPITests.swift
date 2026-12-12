@@ -1,17 +1,16 @@
 import Darwin
 import Foundation
-import GRDB
 import Testing
 import Synchronization
 @testable import TokenTickCore
 
 struct CodexAPITests {
     @Test func rpcDiagnosticsPreserveServerMessageAndDecodingCategory() {
-        let diagnostic = SynchronizationDiagnostic(error: CodexAPIError.rpc(-32603, message: "HTTP 503: upstream unavailable"), operation: "api.daily_usage")
+        let diagnostic = SynchronizationDiagnostic(error: CodexAPIError.rpc(-32603, message: "HTTP 503: upstream unavailable"), operation: "api.limits")
         #expect(diagnostic.errorMessage == "HTTP 503: upstream unavailable")
         #expect(diagnostic.code == -32603)
         let decoding = SynchronizationDiagnostic(error: DecodingError.typeMismatch(Int.self,
-            .init(codingPath: [], debugDescription: "Expected an integer")), operation: "api.daily_usage")
+            .init(codingPath: [], debugDescription: "Expected an integer")), operation: "api.limits")
         #expect(decoding.decodingFailure == "type_mismatch")
         #expect(decoding.errorMessage?.contains("Expected an integer") == true)
     }
@@ -81,54 +80,27 @@ struct CodexAPITests {
         #expect(diagnostic.code == 42)
         #expect(diagnostic.errorMessage == "secret-token /Users/private SQL")
         #expect(!String(describing: diagnostic).contains("secret-account"))
-        let rpc = SynchronizationDiagnostic(error: CodexAPIError.rpc(-32601), operation: "api.daily_usage")
+        let rpc = SynchronizationDiagnostic(error: CodexAPIError.rpc(-32601), operation: "api.limits")
         #expect(rpc.reason == "rpc_error")
         #expect(rpc.code == -32601)
     }
 
     static let limits = #"{"accountId":"account-a","rateLimits":{"limitId":"legacy","primary":{"usedPercent":99,"windowDurationMins":300,"resetsAt":40000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":20000},"secondary":{"usedPercent":23,"windowDurationMins":10080,"resetsAt":800000}}}}"#
-    static let daily = #"{"summary":{"lifetimeTokens":9007199254740993},"dailyUsageBuckets":[{"startDate":"2026-09-09","tokens":400},{"startDate":"2026-09-08","tokens":200}],"threadUsage":null}"#
-
     @Test func observationsAreAccountScopedIdempotentAndNotAddedToLocalUsage() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
         let limits = try JSONDecoder().decode(CodexRateLimits.self, from: Data(Self.limits.utf8))
-        let daily = try JSONDecoder().decode(CodexDailyUsage.self, from: Data(Self.daily.utf8))
-        #expect(daily.summary.lifetimeTokens == 9_007_199_254_740_993)
-        for attempt in 0..<2 {
-            let report = try store.saveAPIObservation(limits: limits, daily: daily, observedAt: Date(timeIntervalSince1970: 100))
-            #expect(report.dailyBucketCount == 2)
+        for _ in 0..<2 {
+            let report = try store.saveAPIObservation(limits: limits, observedAt: Date(timeIntervalSince1970: 100))
+            #expect(report.accountID == "account-a")
             #expect(report.savedWindows == 0)
             #expect(report.currentLimits?.windows.count == 2)
         }
-        #expect(try store.tableCounts()["api_daily_usage"] == nil)
         #expect(try store.tableCounts()["weekly_limit_cycles"] == 0)
         #expect(try store.usageSummaries().isEmpty)
         #expect(try store.weeklyLimitHistory().rows.isEmpty)
         #expect(try store.status().apiLastReport?.currentLimits == nil)
-        #expect(try UsageStore(databaseURL: store.databaseURL).apiDailyUsage().isEmpty)
-
-    }
-
-    @Test func emptyBucketsClearMemoryAndOlderObservationsCannotRegressIt() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
-        let limits = try JSONDecoder().decode(CodexRateLimits.self, from: Data(Self.limits.utf8))
-        let daily = try JSONDecoder().decode(CodexDailyUsage.self, from: Data(Self.daily.utf8))
-        _ = try store.saveAPIObservation(limits: limits, daily: daily, observedAt: Date(timeIntervalSince1970: 100))
-        let oldLimits = try JSONDecoder().decode(CodexRateLimits.self, from: Data(Self.limits.replacingOccurrences(of: "\"usedPercent\":12", with: "\"usedPercent\":1").utf8))
-        let oldDaily = try JSONDecoder().decode(CodexDailyUsage.self, from: Data(Self.daily.replacingOccurrences(of: "\"tokens\":400", with: "\"tokens\":1").utf8))
-        _ = try store.saveAPIObservation(limits: oldLimits, daily: oldDaily, observedAt: Date(timeIntervalSince1970: 50))
-        #expect(try store.apiDailyUsage().first?.tokens == 400)
-        #expect(try store.status().apiLastReport?.observedAt == 100)
-        for value in ["null", "[]"] {
-            let empty = try JSONDecoder().decode(CodexDailyUsage.self, from: Data("{\"summary\":{},\"dailyUsageBuckets\":\(value)}".utf8))
-            let report = try store.saveAPIObservation(limits: limits, daily: empty, observedAt: Date(timeIntervalSince1970: 200))
-            #expect(report.dailyBucketCount == (value == "null" ? nil : 0))
-            #expect(try store.apiDailyUsage().isEmpty)
-        }
     }
 
     @Test func realTimeSnapshotsAreNotRestoredAndMissingWeeklyBoundaryIsNotInvented() throws {
@@ -136,45 +108,27 @@ struct CodexAPITests {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
         let missing = try JSONDecoder().decode(CodexRateLimits.self, from: Data(#"{"accountId":"account-b","rateLimits":{"limitId":"codex","primary":{"usedPercent":0,"windowDurationMins":10080,"resetsAt":null}}}"#.utf8))
-        let report = try store.saveAPIObservation(limits: missing, daily: nil, observedAt: Date())
+        let report = try store.saveAPIObservation(limits: missing, observedAt: Date())
         #expect(report.skippedWindows == 1)
         #expect(report.currentLimits?.windows.count == 1)
         #expect(try store.tableCounts()["weekly_limit_cycles"] == 0)
         #expect(try store.status().apiLastReport?.currentLimits == nil)
     }
 
-    @Test func invalidDailyResponseRollsBackAndUnknownAccountDoesNotAcquireOtherAccountsHistory() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
-        let limits = try JSONDecoder().decode(CodexRateLimits.self, from: Data(Self.limits.utf8))
-        for text in [Self.daily.replacingOccurrences(of: "2026-09-09", with: "2026-09-08"),
-                     Self.daily.replacingOccurrences(of: "2026-09-09", with: "2026-02-31"),
-                     Self.daily.replacingOccurrences(of: "\"tokens\":400", with: "\"tokens\":-1")] {
-            let daily = try JSONDecoder().decode(CodexDailyUsage.self, from: Data(text.utf8))
-            #expect(throws: CodexAPIError.self) {
-                try store.saveAPIObservation(limits: limits, daily: daily, observedAt: Date())
-            }
-        }
-        #expect(try store.tableCounts()["weekly_limit_cycles"] == 0)
-        let unknown = try JSONDecoder().decode(CodexRateLimits.self, from: Data(Self.limits.replacingOccurrences(of: "\"account-a\"", with: "null").utf8))
-        let daily = try JSONDecoder().decode(CodexDailyUsage.self, from: Data(Self.daily.utf8))
-        let report = try store.saveAPIObservation(limits: unknown, daily: daily, observedAt: Date())
-        #expect(!report.accountAvailable && report.dailyBucketCount == 2)
-        #expect(try store.apiDailyUsage().count == 2)
-        #expect(try store.apiDailyUsage().allSatisfy { $0.accountID == nil })
-    }
-
-    @Test(arguments: ["switched", "unsupported", "success"])
-    func stdioIntegrationPreservesStatisticalEvidenceAndHandlesPartialAvailability(mode: String) async throws {
+    @Test(arguments: ["switched", "profile-unavailable", "success"])
+    func stdioIntegrationRefreshesLimitsAndProfileWithoutDailyUsage(mode: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
         let executable = root.appendingPathComponent("codex-fixture")
+        let latestLimits = Self.limits
+            .replacingOccurrences(of: "account-a", with: mode == "switched" ? "account-b" : "account-a")
+            .replacingOccurrences(of: "\"usedPercent\":12", with: "\"usedPercent\":13")
         let script = """
         #!/bin/sh
         i=0
         while IFS= read -r line; do
+          printf '%s\\n' "$line" >> "$CODEX_HOME/rpc"
           case "$line" in
             *'"method":"initialized"'*) continue ;;
           esac
@@ -182,16 +136,15 @@ struct CodexAPITests {
           case "$line" in
             *'account/rateLimits/read'*)
               case "$i" in
-                5) value='\(Self.limits.replacingOccurrences(of: "account-a", with: mode == "switched" ? "account-b" : "account-a"))' ;;
+                4) value='\(latestLimits)' ;;
                 *) value='\(Self.limits)' ;;
               esac ;;
             *'account/read'*) value='{"account":{"type":"chatgpt","email":"member@example.com"}}' ;;
-            *'account/usage/read'*) value='\(Self.daily)' ;;
             *) value='{}' ;;
           esac
           printf '%s\\n' '{"method":"notification/example","params":{}}'
-          if [ "$i" = 3 ] && [ '\(mode)' = unsupported ]; then
-            printf '{"id":%s,"error":{"code":-32601,"message":"secret-must-not-leak"}}\\n' "$i"
+          if [ "$i" = 3 ] && [ '\(mode)' = profile-unavailable ]; then
+            printf '{"id":%s,"error":{"code":-32601,"message":"Profile unavailable"}}\\n' "$i"
             continue
           fi
           printf '{"id":%s,"result":%s}\\n' "$i" "$value"
@@ -202,53 +155,31 @@ struct CodexAPITests {
         let diagnostics = Mutex<[SynchronizationDiagnostic]>([])
         let report = try await CodexAPIClient.synchronize(store: store, executable: executable, codexHome: root,
             onDiagnostic: { diagnostic in diagnostics.withLock { $0.append(diagnostic) } })
+        let rpc = try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8)
+        let requests = try rpc.split(separator: "\n").map {
+            try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+        }
+        #expect(requests.compactMap { $0["method"] as? String } == [
+            "initialize", "initialized", "account/rateLimits/read", "account/read", "account/rateLimits/read"
+        ])
+        let profile = requests.first { $0["method"] as? String == "account/read" }
+        let params = profile?["params"] as? [String: Any]
+        #expect(params?["refreshToken"] as? Bool == false)
         let captured = diagnostics.withLock { $0 }
-        if mode == "unsupported" {
+        if mode == "profile-unavailable" {
             #expect(captured.count == 1)
-            #expect(captured.first?.operation == "api.daily_usage")
+            #expect(captured.first?.operation == "api.account_profile")
             #expect(captured.first?.code == -32601)
-            #expect(captured.first?.rpcMethod == "account/usage/read")
+            #expect(captured.first?.rpcMethod == "account/read")
+            #expect(captured.first?.warning == true)
             #expect((captured.first?.durationMilliseconds ?? -1) >= 0)
             #expect(captured.first?.errorMessage != nil)
         } else if mode == "success" { #expect(captured.isEmpty) }
         else { #expect(captured.first?.reason == "account_changed") }
-        #expect((report.issue == nil) == (mode == "success"))
-        #expect(report.issue?.contains("secret-must-not-leak") != true)
-        #expect(report.accountEmail == (mode == "switched" ? nil : "member@example.com"))
-        #expect(report.dailyBucketCount == (mode == "success" ? 2 : nil))
-        #expect(try store.apiDailyUsage().count == (mode == "success" ? 2 : 0))
+        #expect((report.issue != nil) == (mode == "switched"))
+        #expect(report.accountEmail == (mode == "success" ? "member@example.com" : nil))
         #expect(report.currentLimits?.accountID == (mode == "switched" ? "account-b" : "account-a"))
-        if mode == "success" {
-            let raw = try await store.pool.read { db in
-                try String.fetchOne(db, sql: "SELECT value FROM app_metadata WHERE key = 'api_daily:account-a'")
-            }
-            #expect(raw == nil)
-            #expect(store.apiMemory.withLock { $0.daily?.summary.lifetimeTokens } == 9_007_199_254_740_993)
-        }
-    }
-
-    @Test func dailyDifferenceCountsLocalUnknownModelsAndRemoteLogsOnlyOnceAndNeverPersists() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
-        try store.pool.write { db in
-            try db.execute(sql: """
-                INSERT INTO usage(source_line,rollout_id,account_id,usage_date,model,total_tokens,source,pricing_source) VALUES
-                    (1,'known','account-a','2026-09-09','m',100,'local','{}'),
-                    (1,'remote',NULL,'2026-09-09',NULL,150,'local','{}'),
-                    (1,'other','account-b','2026-09-09','m',800,'local','{}'),
-                    (1,'more','account-a','2026-09-08','m',250,'local','{}');
-                """)
-        }
-        let limits = try JSONDecoder().decode(CodexRateLimits.self, from: Data(Self.limits.utf8))
-        let daily = try JSONDecoder().decode(CodexDailyUsage.self, from: Data(Self.daily.utf8))
-        _ = try store.saveAPIObservation(limits: limits, daily: daily, observedAt: Date())
-        let days = try store.apiDailyUsage()
-        #expect(days[0].localTokens == 250 && days[0].unknownAccountLocalTokens == 150 && days[0].otherTokens == 150)
-        #expect(days[1].differenceTokens == -50 && days[1].otherTokens == 0)
-        #expect(try store.tableCounts()["usage"] == 4 && store.tableCounts()["api_daily_usage"] == nil)
-        #expect(try UsageStore(databaseURL: store.databaseURL).apiDailyUsage().isEmpty)
-        #expect(try store.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM app_metadata WHERE key LIKE 'api_daily:%'") } == 0)
+        #expect(report.currentLimits?.windows.first(where: { $0.kind == "primary" })?.usedPercent == 13)
     }
 
     @Test func unresponsiveAppServerCleanupAfterSuspensionIsBoundedAndIdempotent() async throws {

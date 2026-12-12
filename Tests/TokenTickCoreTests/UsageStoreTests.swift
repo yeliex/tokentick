@@ -9,7 +9,7 @@ struct UsageStoreTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("usage.sqlite")
         let store = try UsageStore(databaseURL: url)
-        #expect(try store.tableCounts().count == 6)
+        #expect(try store.tableCounts().count == 7)
         try store.pool.write { db in
             try db.execute(sql: "INSERT INTO usage (source_line,rollout_id, total_tokens, usage_date, source, pricing_source) VALUES (1,'api-day', 100, '2026-09-09', 'api', '{}')")
         }

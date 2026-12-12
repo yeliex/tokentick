@@ -3,7 +3,6 @@ import GRDB
 import Synchronization
 
 public final class UsageStore: Sendable {
-    let apiMemory = Mutex(APIMemory())
     let weeklyMemory = Mutex(WeeklyCycleCalculator())
     let pool: DatabasePool
     public let databaseURL: URL

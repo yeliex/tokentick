@@ -66,11 +66,13 @@ private struct GeneralSettingsView: View {
     @AppStorage("appTheme") private var theme: AppTheme = .system
     @AppStorage("limitsShowRemaining") private var limitsShowRemaining = true
     @AppStorage("limitsWorkingDays") private var limitsWorkingDays = 5
+    @Environment(ApplicationModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
 
     var body: some View {
+        @Bindable var app = app
         Form {
             Section(String(localized: "Appearance")) {
                 Picker(String(localized: "Theme"), selection: $theme) {
@@ -101,6 +103,10 @@ private struct GeneralSettingsView: View {
             }
             ResetReminderSettingsSection()
             CLISettingsSection()
+            Section {
+                Toggle(String(localized: "Cloud usage"), isOn: $app.cloudUsageEnabled)
+                    .toggleStyle(.switch)
+            }
             Section(String(localized: "Limit display")) {
                 Picker(String(localized: "Display"), selection: $limitsShowRemaining) {
                     Text(String(localized: "remaining")).tag(true)

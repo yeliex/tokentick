@@ -181,11 +181,18 @@ struct OverviewReportTests {
                 INSERT INTO weekly_limit_cycles(id,account_id,limit_id,started_at,scheduled_reset_at,ended_at,reset_kind,last_observed_at,last_used_percent)
                     VALUES ('b','account-b','codex',0,604800,604800,'natural',600000,80);
                 """)
+            let models = #"[{"clientID":"CODEX_WORK_WEB","tokens":10,"inferredFromLocalClient":false}]"#
+            try db.execute(sql: """
+                INSERT INTO cloud_usage(account_id,utc_date,models_json) VALUES
+                    ('account-a','2026-09-14',?),('account-c','2026-09-14',?),('account-c','2026-09-15',?)
+                """, arguments: [models, models, models])
         }
         let options = try store.usageFilterOptions()
         #expect(options.models == ["model-a"])
         #expect(options.projects == ["项目 A"])
         #expect(options.accounts == ["account-a", "account-b"])
+        #expect(try store.usageAccountIDs(includeCloud: false) == options.accounts)
+        #expect(try store.usageAccountIDs(includeCloud: true) == ["account-a", "account-b", "account-c"])
     }
 
     @Test func deviceChoicesRequireUsageButIgnoreDateAndAccountScope() throws {

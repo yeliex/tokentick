@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 enum StoreSchema {
-    static let tables = ["threads", "scan_files", "prices", "usage", "statistics", "weekly_limit_cycles"]
+    static let tables = ["threads", "scan_files", "prices", "usage", "statistics", "weekly_limit_cycles", "cloud_usage"]
 
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -261,6 +261,17 @@ enum StoreSchema {
                 ALTER TABLE threads ADD COLUMN parent_thread_id TEXT;
                 ALTER TABLE threads ADD COLUMN agent_nickname TEXT;
                 CREATE INDEX threads_parent ON threads(device,parent_thread_id);
+                """)
+        }
+        migrator.registerMigration("cloud-usage.1") { db in
+            try db.execute(sql: """
+                CREATE TABLE cloud_usage (
+                    account_id TEXT NOT NULL,
+                    utc_date TEXT NOT NULL,
+                    models_json TEXT NOT NULL,
+                    PRIMARY KEY (account_id, utc_date)
+                ) WITHOUT ROWID;
+                CREATE INDEX cloud_usage_date ON cloud_usage(utc_date DESC, account_id);
                 """)
         }
         return migrator

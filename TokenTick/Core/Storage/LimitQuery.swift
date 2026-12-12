@@ -30,7 +30,7 @@ public struct WeeklyLimitWindow: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let accountID: String?
     public let limitID: String
-    public let startedAtInferred: Int64
+    public let startedAtInferred: Double
     public let scheduledResetAt: Int64
     public let lastObservedAt: Double
     public let lastUsedPercent: Double?

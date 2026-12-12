@@ -2,7 +2,7 @@
 "Codex CLI executable not found. Specify the codex path." = "未找到可执行的 Codex CLI，请指定 codex 路径。";
 "Codex app-server exited before statistics were loaded." = "Codex app-server 已退出，未完成统计读取。";
 "Codex app-server returned an unrecognized protocol response." = "Codex app-server 返回了无法识别的协议响应。";
-"Codex statistics contain invalid dates, duplicate daily buckets, or invalid values. No data was written." = "Codex 统计包含非法日期、重复日桶或无效数值，未写入。";
+"Codex returned invalid limit data. No data was written." = "Codex 返回了无效的额度数据，未写入。";
 "Codex task database fields are incompatible with the verified format. The existing name cache was kept." = "Codex 任务数据库字段与已验证格式不兼容，保留现有名称缓存。";
 "Conflicting copies of this rollout were found. Existing usage was kept and updates to this rollout were stopped." = "同一 rollout 的多份文件内容不一致，已保留原有用量并停止更新该 rollout。";
 "Fast evidence: %@" = "Fast 证据：%@";
@@ -24,7 +24,7 @@
 "The Codex statistics request timed out." = "Codex 统计接口读取超时。";
 "The Codex statistics response exceeds the 4 MiB limit." = "Codex 统计响应超过 4 MiB 限制。";
 "The Zstandard file is incomplete." = "Zstandard 文件不完整。";
-"The account changed during the request. These daily buckets were discarded." = "读取期间账号发生切换，未采用本次每日桶。";
+"The account changed during the request." = "读取期间账号发生切换。";
 "The cost exceeds the integer nanoUSD range. No approximate result was written." = "金额超出整数纳美元范围，未写入近似结果。";
 "The fork log has no verifiable inheritance boundary. Import was paused to avoid double counting." = "fork 日志缺少可验证的继承边界，暂停入库以避免重复统计。";
 "The models.dev request failed (HTTP %lld). Existing prices were kept." = "models.dev 请求失败（HTTP %lld），保留已有价格。";
@@ -71,3 +71,9 @@
 "The SSH configuration conflicts with the collection command. Check this host's SSH settings." = "SSH 配置与采集命令冲突，请检查该主机的 SSH 设置。";
 
 "SMB-mounted folders are not supported. Use an SSH connection for this device." = "不支持 SMB 挂载目录。请为该设备使用 SSH 连接。";
+
+"Cloud usage requires a ChatGPT login managed by Codex." = "请先通过 Codex 登录 ChatGPT，再同步云端用量。";
+"The Codex login and the cloud usage account do not match." = "Codex 登录账号与云端用量账号不一致。";
+"The cloud usage endpoint returned an invalid response." = "云端用量接口返回了无效响应。";
+"The cloud usage request failed (HTTP %lld)." = "云端用量请求失败（HTTP %lld）。";
+"The cloud usage response exceeded 32 MiB." = "云端用量响应超过 32 MiB。";

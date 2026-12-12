@@ -63,7 +63,6 @@ struct SynchronizationTests {
           i=$((i + 1))
           case "$line" in
             *'account/rateLimits/read'*) value='\(CodexAPITests.limits)' ;;
-            *'account/usage/read'*) value='\(CodexAPITests.daily)' ;;
             *) value='{}' ;;
           esac
           printf '{"id":%s,"result":%s}\\n' "$i" "$value"
@@ -127,7 +126,7 @@ struct SynchronizationTests {
         #expect(diagnostics.withLock { $0.isEmpty })
     }
 
-    @Test func accountlessLogsUseOneSeparateLookupWhileDailyUsageIsBlocked() async throws {
+    @Test func accountlessLogsUseOneSeparateLookupWhileLimitRefreshIsBlocked() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
@@ -136,20 +135,20 @@ struct SynchronizationTests {
         let executable = try accountFixture(root: root)
         try writeLog(root: root, malformed: false)
         try writeLog(root: root, malformed: false, id: "00000000-0000-0000-0000-000000000008")
-        let blocked = root.appendingPathComponent("block-daily")
+        let blocked = root.appendingPathComponent("block-final-limits")
         try Data().write(to: blocked)
 
         let task = Task {
             try await UsageSynchronizer(store: store).synchronize(codexHome: root, codexExecutable: executable)
         }
         defer { task.cancel() }
-        let dailyStarted = root.appendingPathComponent("daily-started").path
+        let refreshStarted = root.appendingPathComponent("final-limits-started").path
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while ContinuousClock.now < deadline {
-            if FileManager.default.fileExists(atPath: dailyStarted), try store.tableCounts()["usage"] == 2 { break }
+            if FileManager.default.fileExists(atPath: refreshStarted), try store.tableCounts()["usage"] == 2 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(FileManager.default.fileExists(atPath: dailyStarted))
+        #expect(FileManager.default.fileExists(atPath: refreshStarted))
         #expect(try store.usageRecords().rows.map(\.accountID) == ["account-a", "account-a"])
         try FileManager.default.removeItem(at: blocked)
         let report = try await task.value
@@ -157,7 +156,7 @@ struct SynchronizationTests {
         #expect(report.api?.accountAvailable == true)
         let commands = try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8)
         #expect(commands.components(separatedBy: "account/rateLimits/read").count == 4)
-        #expect(commands.components(separatedBy: "account/usage/read").count == 2)
+        #expect(!commands.contains("account/usage/read"))
         #expect(commands.components(separatedBy: "account/read").count == 3)
     }
 
@@ -253,11 +252,11 @@ struct SynchronizationTests {
           case "$line" in
             *'account/rateLimits/read'*)
               if [ -f "$CODEX_HOME/fail-account" ]; then exit 1; fi
+              if [ "$i" = 4 ] && [ -f "$CODEX_HOME/block-final-limits" ]; then
+                touch "$CODEX_HOME/final-limits-started"
+                while [ -f "$CODEX_HOME/block-final-limits" ]; do sleep 0.01; done
+              fi
               value='\(CodexAPITests.limits)' ;;
-            *'account/usage/read'*)
-              touch "$CODEX_HOME/daily-started"
-              while [ -f "$CODEX_HOME/block-daily" ]; do sleep 0.01; done
-              value='\(CodexAPITests.daily)' ;;
             *) value='{}' ;;
           esac
           printf '{"id":%s,"result":%s}\\n' "$i" "$value"
