@@ -101,7 +101,7 @@ SSH uses your existing system configuration. If the address has no path, TokenTi
 
 Specify the Codex directory in the SSH address when it is configured only in the remote interactive shell. A missing directory is reported as a connection error. If the Codex CLI or account cannot be read, connection tests show the account error and synchronization keeps collecting readable logs with a warning.
 
-On local and remote Macs, TokenTick tries the CLI bundled with Codex.app first, then ChatGPT.app, then standalone installations on `PATH`, in `/opt/homebrew/bin`, and in `/usr/local/bin`. It tries the next installation only if the CLI cannot start or initialize. Use `--codex-bin` on supported local commands to select a single executable.
+TokenTick prefers the Codex CLI bundled with Codex.app or ChatGPT.app over standalone installations.
 
 TokenTick does not load local shell startup files. Use absolute executable paths in SSH `ProxyCommand` settings, such as `/opt/homebrew/bin/cloudflared` for a Homebrew installation on Apple Silicon.
 

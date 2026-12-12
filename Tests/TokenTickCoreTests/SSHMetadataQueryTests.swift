@@ -4,6 +4,26 @@ import Testing
 @testable import TokenTickCore
 
 struct SSHMetadataQueryTests {
+    @Test(arguments: ["exec /bin/sleep 5", "exit 255"])
+    func transportFailureStopsFallback(command: String) {
+        var attempts: [String] = []
+        let error = #expect(throws: (any Error).self) {
+            try SSHMetadataQuery.openSession(executables: ["first", "second"], timeout: 0.1) { path in
+                attempts.append(path)
+                let ssh = Process()
+                ssh.executableURL = URL(fileURLWithPath: "/bin/sh")
+                ssh.arguments = ["-c", command]
+                return ssh
+            }
+        }
+        if command == "exit 255" {
+            #expect(error as? DeviceSourceFailure == .inaccessible)
+        } else {
+            #expect(error as? DeviceCommand.Failure == .timeout)
+        }
+        #expect(attempts == ["first"])
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TOKENTICK_TEST_NODE"] != nil),
           arguments: ["Codex.app", "ChatGPT.app"], ["codex", "codex-cli/bin/codex"])
     func remoteMacDiscoversBundledExecutableAndReportsMissingCLI(app: String, entry: String) async throws {

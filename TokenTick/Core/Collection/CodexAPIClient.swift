@@ -3,13 +3,7 @@ import Foundation
 
 /// Read statistics through the installed Codex stdio protocol and let Codex manage authentication.
 public struct CodexAPIClient: Sendable {
-    private let executables: [String]
-    private let codexHome: URL
-
-    init(executable: URL? = nil, codexHome: URL = LocalUsageScanner.defaultCodexHome) throws {
-        self.executables = try Self.resolveExecutables(explicit: executable)
-        self.codexHome = codexHome
-    }
+    private init() {}
 
     static func resolveExecutables(explicit: URL? = nil,
                                    path: String = (ProcessInfo.processInfo.environment["PATH"] ?? "")
@@ -17,29 +11,37 @@ public struct CodexAPIClient: Sendable {
                                    applicationDirectories: [URL] = [
                                      URL(fileURLWithPath: "/Applications"),
                                      FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
-                                   ]) throws -> [String] {
+                                   ]) throws -> [URL] {
         // An explicit CLI selection must not silently fall back to a different installation.
-        let candidates = explicit.map { [$0.path] } ?? (
-            ["Codex.app", "ChatGPT.app"].flatMap { app in
-                applicationDirectories.flatMap { directory in
-                    ["codex", "codex-cli/bin/codex"].map {
-                        directory.appendingPathComponent("\(app)/Contents/Resources/\($0)").path
-                    }
-                }
-            } + path.split(separator: ":").map { "\($0)/codex" })
-        var seen = Set<String>()
+        if let explicit {
+            guard FileManager.default.isExecutableFile(atPath: explicit.path) else { throw CodexAPIError.missingExecutable }
+            return [explicit]
+        }
+        var candidates: [URL] = []
+        for app in ["Codex.app", "ChatGPT.app"] {
+            for directory in applicationDirectories {
+                let resources = directory.appendingPathComponent("\(app)/Contents/Resources")
+                candidates.append(resources.appendingPathComponent("codex"))
+                candidates.append(resources.appendingPathComponent("codex-cli/bin/codex"))
+            }
+        }
+        candidates += path.split(separator: ":").map { URL(fileURLWithPath: "\($0)/codex") }
+        var seen = Set<URL>()
         let executables = candidates.filter {
-            FileManager.default.isExecutableFile(atPath: $0)
-                && seen.insert(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path).inserted
+            FileManager.default.isExecutableFile(atPath: $0.path) && seen.insert($0.resolvingSymlinksInPath()).inserted
         }
         guard !executables.isEmpty else { throw CodexAPIError.missingExecutable }
         return executables
     }
 
-    func openSession() throws -> CodexAPISession {
-        try CodexAPISession.open(executables: executables) { path in
-            try CodexAPISession(executable: URL(fileURLWithPath: path), codexHome: codexHome)
+    static func openSession(executables: [URL], codexHome: URL) throws -> CodexAPISession {
+        var lastError: any Error = CodexAPIError.missingExecutable
+        for executable in executables {
+            try Task.checkCancellation()
+            do { return try CodexAPISession(executable: executable, codexHome: codexHome) }
+            catch { lastError = error }
         }
+        throw lastError
     }
 
     public static func synchronize(store: UsageStore, executable: URL? = nil,
@@ -51,9 +53,9 @@ public struct CodexAPIClient: Sendable {
             var operation = "api.executable"
             var activeSession: CodexAPISession?
             do {
-                let client = try Self(executable: executable, codexHome: codexHome)
+                let executables = try resolveExecutables(explicit: executable)
                 operation = "api.initialize"
-                let session = try client.openSession()
+                let session = try openSession(executables: executables, codexHome: codexHome)
                 activeSession = session
                 defer { session.close() }
                 operation = "api.limits"
@@ -145,33 +147,22 @@ final class CodexAPISession {
                                   rpcMethod: lastRequestMethod, durationMilliseconds: durationMilliseconds)
     }
 
-    // Only launch and initialization may fall back. Never replay account requests.
-    static func open(executables: [String], launch: (String) throws -> CodexAPISession) throws -> CodexAPISession {
-        var lastError: any Error = CodexAPIError.missingExecutable
-        for executable in executables {
-            try Task.checkCancellation()
-            do { return try launch(executable) }
-            catch {
-                try Task.checkCancellation()
-                if error is CancellationError || error is DeviceSourceFailure { throw error }
-                lastError = error
-            }
-        }
-        throw lastError
-    }
-
     convenience init(executable: URL, codexHome: URL, timeout: TimeInterval = 30) throws {
         try self.init(executable: executable, arguments: ["app-server", "--stdio"],
             environment: ProcessInfo.processInfo.environment.merging(["CODEX_HOME": codexHome.path]) { _, new in new }, timeout: timeout)
     }
 
-    init(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval = 30,
-         process: Process = Process()) throws {
-        self.process = process
-        self.timeout = timeout
+    convenience init(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval = 30) throws {
+        let process = Process()
         process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
+        try self.init(process: process, timeout: timeout)
+    }
+
+    init(process: Process, timeout: TimeInterval = 30) throws {
+        self.process = process
+        self.timeout = timeout
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

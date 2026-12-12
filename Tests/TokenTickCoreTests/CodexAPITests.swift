@@ -29,7 +29,7 @@ struct CodexAPITests {
             try CodexAPIClient.resolveExecutables(path: "", applicationDirectories: [system, user])
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
-        #expect(try CodexAPIClient.resolveExecutables(path: "", applicationDirectories: [system, user]) == [cli.path])
+        #expect(try CodexAPIClient.resolveExecutables(path: "", applicationDirectories: [system, user]) == [cli])
         #expect(throws: CodexAPIError.self) {
             try CodexAPIClient.resolveExecutables(explicit: root.appendingPathComponent("missing"), path: "", applicationDirectories: [user])
         }
@@ -39,61 +39,21 @@ struct CodexAPITests {
         let systemCLI = system.appendingPathComponent("\(other)/Contents/Resources/codex")
         try FileManager.default.createDirectory(at: systemCLI.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: cli, to: systemCLI)
-        let bundled = app == "Codex.app" ? [cli.path, systemCLI.path] : [systemCLI.path, cli.path]
+        let bundled = app == "Codex.app" ? [cli, systemCLI] : [systemCLI, cli]
         #expect(try CodexAPIClient.resolveExecutables(path: "\(root.path):\(root.path)", applicationDirectories: [system, user])
-            == bundled + [pathCLI.path])
-        #expect(try CodexAPIClient.resolveExecutables(explicit: pathCLI, path: root.path, applicationDirectories: [user]) == [pathCLI.path])
+            == bundled + [pathCLI])
+        #expect(try CodexAPIClient.resolveExecutables(explicit: pathCLI, path: root.path, applicationDirectories: [user]) == [pathCLI])
     }
 
-    @Test func fallbackStopsAfterInitializationEvenWhenAccountReadFails() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let broken = root.appendingPathComponent("broken")
-        let ready = root.appendingPathComponent("ready")
-        try Data(#"""
-        #!/bin/sh
-        read -r line
-        echo '{"id":1,"error":{"code":-32601,"message":"unsupported"}}'
-        """#.utf8).write(to: broken)
-        try Data(#"""
-        #!/bin/sh
-        read -r line
-        echo '{"id":1,"result":{}}'
-        read -r line
-        read -r line
-        echo '{"id":2,"error":{"code":-32000,"message":"signed out"}}'
-        """#.utf8).write(to: ready)
-        for executable in [broken, ready] {
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    @Test func cancellationStopsFallback() async {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            return try CodexAPIClient.openSession(executables: [root, root], codexHome: root).close()
         }
-        var attempts: [String] = []
-        let missing = root.appendingPathComponent("removed")
-        let session = try CodexAPISession.open(executables: [missing.path, broken.path, ready.path, broken.path]) { path in
-            attempts.append(path)
-            return try CodexAPISession(executable: URL(fileURLWithPath: path), codexHome: root)
+        await #expect(throws: CancellationError.self) {
+            try await task.value
         }
-        defer { session.close() }
-        #expect(throws: CodexAPIError.self) { try DeviceAccount.read(session: session) }
-        #expect(attempts == [missing.path, broken.path, ready.path])
-        #expect(throws: CodexAPIError.self) { try DeviceAccount.read(root: root, executable: broken) }
-    }
-
-    @Test func transportFailureAndCancellationStopFallback() {
-        var attempts: [String] = []
-        #expect(throws: DeviceSourceFailure.inaccessible) {
-            try CodexAPISession.open(executables: ["first", "second"]) { path in
-                attempts.append(path)
-                throw DeviceSourceFailure.inaccessible
-            }
-        }
-        #expect(throws: CancellationError.self) {
-            try CodexAPISession.open(executables: ["first", "second"]) { path in
-                attempts.append(path)
-                throw CancellationError()
-            }
-        }
-        #expect(attempts == ["first", "first"])
     }
 
     @Test func priceDiagnosticsPreserveHTTPStatusAndCancellation() {

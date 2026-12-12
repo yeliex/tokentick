@@ -48,12 +48,34 @@ struct SSHMetadataQuery: Sendable {
 
     func accountSession(root: String) async throws -> CodexAPISession {
         let executables = try await read(.init(operation: "executables", root: root), as: [String].self)
-        return try CodexAPISession.open(executables: executables) { executable in
-            try launch(executable: executable, root: root)
+        guard command.hasSuffix(" -") else { throw DeviceSourceFailure.unsupported }
+        return try Self.openSession(executables: executables) { executable in
+            try launcher(executable: executable, root: root)
         }
     }
 
-    private func launch(executable: String, root: String) throws -> CodexAPISession {
+    static func openSession(executables: [String], timeout: TimeInterval = 30,
+                            launcher: (String) throws -> Process) throws -> CodexAPISession {
+        var lastError: any Error = DeviceSourceFailure.missingExecutable
+        for executable in executables {
+            try Task.checkCancellation()
+            let ssh = try launcher(executable)
+            do { return try CodexAPISession(process: ssh, timeout: timeout) }
+            catch CodexAPIError.timeout {
+                throw DeviceCommand.Failure.timeout
+            } catch {
+                try Task.checkCancellation()
+                // The launcher maps child failures to 1, leaving 255 for SSH transport errors.
+                if ssh.processIdentifier <= 0 || (!ssh.isRunning && ssh.terminationStatus == 255) {
+                    throw DeviceSourceFailure.inaccessible
+                }
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    private func launcher(executable: String, root: String) throws -> Process {
         // A static launcher carries the selected home as JSON; the RPC stream stays on stdin/stdout.
         let home = String(decoding: try JSONEncoder().encode(root), as: UTF8.self)
         let path = String(decoding: try JSONEncoder().encode(executable), as: UTF8.self)
@@ -62,26 +84,23 @@ struct SSHMetadataQuery: Sendable {
         const windows = process.platform === 'win32';
         const shell = windows && executable.endsWith('.cmd');
         const child = require('node:child_process').spawn(shell ? '\"' + executable + '\"' : executable, ['app-server', '--stdio'], {
-            stdio: 'inherit', env: {...process.env, CODEX_HOME: \(home)},
+            stdio: ['inherit', 'pipe', 'inherit'], env: {...process.env, CODEX_HOME: \(home)},
             shell
         });
+        // Report a silent CLI before the SSH deadline. Later account calls have their own timeouts.
+        const timer = setTimeout(() => child.kill('SIGKILL'), 25000);
+        child.stdout.once('data', () => clearTimeout(timer));
+        child.stdout.pipe(process.stdout);
         child.on('error', () => process.exit(1));
-        child.on('exit', code => process.exit(code === 0 ? 0 : 1));
+        child.on('close', code => process.exit(code === 0 ? 0 : 1));
         """
         let encoded = Data(script.utf8).base64EncodedString()
-        guard command.hasSuffix(" -") else { throw DeviceSourceFailure.unsupported }
         let launcher = String(command.dropLast()) + "-e \"eval(Buffer.from('\(encoded)','base64').toString())\""
         let ssh = Process()
-        do {
-            return try CodexAPISession(executable: URL(fileURLWithPath: "/usr/bin/ssh"),
-                arguments: arguments + [launcher], environment: environment, process: ssh)
-        } catch {
-            // The launcher maps child failures to 1, leaving 255 for SSH transport errors.
-            if ssh.processIdentifier <= 0 || (!ssh.isRunning && ssh.terminationStatus == 255) {
-                throw DeviceSourceFailure.inaccessible
-            }
-            throw error
-        }
+        ssh.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        ssh.arguments = arguments + [launcher]
+        ssh.environment = environment
+        return ssh
     }
 
     static func input(_ request: Request) throws -> Data {

@@ -221,6 +221,23 @@ struct SynchronizationTests {
         #expect(report.api == nil && !report.issues.isEmpty)
     }
 
+    @Test func fallbackStopsAfterInitializationEvenWhenAccountReadFails() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ready = try accountFixture(root: root)
+        try Data().write(to: root.appendingPathComponent("fail-account"))
+        let broken = root.appendingPathComponent("broken")
+        try Data("#!/bin/sh\nread -r line\necho 'invalid'\n".utf8).write(to: broken)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: broken.path)
+        let missing = root.appendingPathComponent("removed")
+        let session = try CodexAPIClient.openSession(executables: [missing, broken, ready], codexHome: root)
+        defer { session.close() }
+        #expect(throws: CodexAPIError.self) { try DeviceAccount.read(session: session) }
+        let calls = try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8)
+        #expect(calls.split(separator: "\n").count == 2)
+        #expect(throws: CodexAPIError.self) { try DeviceAccount.read(root: root, executable: broken) }
+    }
+
     private func accountFixture(root: URL) throws -> URL {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let executable = root.appendingPathComponent("codex-fixture")
