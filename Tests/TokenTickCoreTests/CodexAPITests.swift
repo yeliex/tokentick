@@ -17,7 +17,7 @@ struct CodexAPITests {
     }
 
     @Test(arguments: ["Codex.app", "ChatGPT.app"], ["codex", "codex-cli/bin/codex"])
-    func discoversBundledExecutableWithoutPATH(app: String, entry: String) throws {
+    func prefersBundledExecutableUnlessExplicitlyOverridden(app: String, entry: String) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let system = root.appendingPathComponent("Applications")
@@ -26,17 +26,34 @@ struct CodexAPITests {
         try FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("#!/bin/sh\n".utf8).write(to: cli)
         #expect(throws: CodexAPIError.self) {
-            try CodexAPIClient.resolveExecutable(path: "", applicationDirectories: [system, user])
+            try CodexAPIClient.resolveExecutables(path: "", applicationDirectories: [system, user])
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
-        #expect(try CodexAPIClient.resolveExecutable(path: "", applicationDirectories: [system, user]) == cli)
+        #expect(try CodexAPIClient.resolveExecutables(path: "", applicationDirectories: [system, user]) == [cli])
         #expect(throws: CodexAPIError.self) {
-            try CodexAPIClient.resolveExecutable(explicit: root.appendingPathComponent("missing"), path: "", applicationDirectories: [user])
+            try CodexAPIClient.resolveExecutables(explicit: root.appendingPathComponent("missing"), path: "", applicationDirectories: [user])
         }
         let pathCLI = root.appendingPathComponent("codex")
         try FileManager.default.copyItem(at: cli, to: pathCLI)
-        #expect(try CodexAPIClient.resolveExecutable(path: root.path, applicationDirectories: [user]) == pathCLI)
-        #expect(try CodexAPIClient.resolveExecutable(explicit: cli, path: root.path) == cli)
+        let other = app == "Codex.app" ? "ChatGPT.app" : "Codex.app"
+        let systemCLI = system.appendingPathComponent("\(other)/Contents/Resources/codex")
+        try FileManager.default.createDirectory(at: systemCLI.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: cli, to: systemCLI)
+        let bundled = app == "Codex.app" ? [cli, systemCLI] : [systemCLI, cli]
+        #expect(try CodexAPIClient.resolveExecutables(path: "\(root.path):\(root.path)", applicationDirectories: [system, user])
+            == bundled + [pathCLI])
+        #expect(try CodexAPIClient.resolveExecutables(explicit: pathCLI, path: root.path, applicationDirectories: [user]) == [pathCLI])
+    }
+
+    @Test func cancellationStopsFallback() async {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            return try CodexAPIClient.openSession(executables: [root, root], codexHome: root).close()
+        }
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
     }
 
     @Test func priceDiagnosticsPreserveHTTPStatusAndCancellation() {
