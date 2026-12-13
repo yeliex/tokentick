@@ -150,7 +150,7 @@ Query current-cycle local usage from collected facts using the same resolved fir
 
 ### Menu bar and windows
 
-Use one main window and a separate Settings scene, with native keyboard, selection, and accessibility behavior. Closing the last visible or minimized ordinary window hides the Dock icon but leaves the menu-bar process running; reopening restores it. Do not add multiple main windows, tabs, or global shortcuts.
+Use one main window and a separate Settings scene, with native keyboard, selection, and accessibility behavior. Choosing About TokenTick in the app menu opens Settings → About, even when another section is already open. Closing the last visible or minimized ordinary window hides the Dock icon but leaves the menu-bar process running; reopening restores it. Do not add multiple main windows, tabs, or global shortcuts.
 
 The menu-bar label uses a template icon with the rounded main-limit percentage, preferring the weekly window. Limits refresh in the background from app launch, even when no window or menu panel has opened. Missing or reset-expired limits fall back to the plain icon when the label updates. Tooltips and accessibility text include the period and full percentage.
 

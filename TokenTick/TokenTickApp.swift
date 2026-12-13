@@ -44,6 +44,8 @@ enum TokenTickEntry {
 
 struct TokenTickApp: App {
     @NSApplicationDelegateAdaptor(TokenTickAppDelegate.self) private var delegate
+    @Environment(\.openSettings) private var openSettings
+    @State private var settingsSection: SettingsSection? = .general
     private var model: ApplicationModel { delegate.model }
     @AppStorage("limitsShowRemaining") private var showRemaining = true
     @StateObject private var updates = UpdateController(onFailure: { error, operation in
@@ -68,6 +70,12 @@ struct TokenTickApp: App {
         }
         .defaultSize(width: 1120, height: 760)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button(String(localized: "About TokenTick")) {
+                    settingsSection = .about
+                    openSettings()
+                }
+            }
             CommandGroup(replacing: .appSettings) { MainWindowSettingsButton() }
             CommandGroup(replacing: .saveItem) {
                 Button(String(localized: "Close Window")) { NSApp.keyWindow?.performClose(nil) }
@@ -82,7 +90,7 @@ struct TokenTickApp: App {
         }
 
         Settings {
-            SettingsView().environment(model).environmentObject(updates)
+            SettingsView(selection: $settingsSection).environment(model).environmentObject(updates)
         }
 
         MenuBarExtra {

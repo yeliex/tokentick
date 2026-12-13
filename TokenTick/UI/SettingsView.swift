@@ -4,7 +4,7 @@ import ServiceManagement
 import TokenTickCore
 import TokenTickUpdates
 
-private enum SettingsSection: String, CaseIterable, Identifiable {
+enum SettingsSection: String, CaseIterable, Identifiable {
     case general, data, devices, about
     var id: Self { self }
     var title: String {
@@ -29,7 +29,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(ApplicationModel.self) private var app
-    @State private var selection: SettingsSection? = .general
+    @Binding var selection: SettingsSection?
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {

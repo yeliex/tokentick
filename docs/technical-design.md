@@ -299,6 +299,8 @@ Unchanged rollout files retain their scan checkpoints without writes; moving a f
 
 ## UI and localization
 
+`TokenTickApp` owns the Settings sidebar selection. The app menu replaces the standard About command, selects About, and calls `openSettings()` to present the same Settings scene.
+
 General settings stores `appTheme` in UserDefaults through `@AppStorage`. `AppTheme` applies the selected appearance through `NSApp.appearance` at launch and when the picker changes; nil restores system appearance across windows and the menu-bar panel. Debug-only `TOKENTICK_APPEARANCE` overrides remain process-local.
 
 Window-owned detail state preserves filters, grouping, pagination, and selected cycles across navigation. Request/statistics sheets hold their opening snapshot. Cancel old asynchronous work and check generation before assigning results. Unchanged background results must not replace content or clear hover/scroll state.
