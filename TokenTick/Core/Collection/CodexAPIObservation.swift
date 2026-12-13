@@ -4,6 +4,7 @@ struct CodexRateLimits: Codable, Sendable {
     let accountId: String?
     let rateLimits: Snapshot
     let rateLimitsByLimitId: [String: Snapshot]?
+    var accountID: String? { accountId.flatMap { $0.isEmpty ? nil : $0 } }
     struct Snapshot: Codable, Sendable {
         let limitId: String?
         let limitName: String?
@@ -20,14 +21,18 @@ struct CodexRateLimits: Codable, Sendable {
 
 struct CodexAccountResponse: Decodable, Sendable {
     let account: Account?
+    let workspaceRouting: WorkspaceRouting?
     struct Account: Decodable, Sendable {
         let type: String
         let email: String?
     }
+    struct WorkspaceRouting: Decodable, Sendable {
+        let chatgptAccountId: String?
+    }
+    var accountID: String? { workspaceRouting?.chatgptAccountId.flatMap { $0.isEmpty ? nil : $0 } }
 
-    func subscriptionEmail(before: CodexRateLimits, after: CodexRateLimits) -> String? {
-        guard let id = before.accountId, !id.isEmpty, id == after.accountId,
-              account?.type == "chatgpt",
+    var subscriptionEmail: String? {
+        guard account?.type == "chatgpt",
               let email = account?.email?.trimmingCharacters(in: .whitespacesAndNewlines),
               !email.isEmpty else { return nil }
         return email

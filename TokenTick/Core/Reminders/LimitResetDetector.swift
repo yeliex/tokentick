@@ -31,10 +31,19 @@ public struct LimitResetDetector: Sendable {
         for window in snapshot.windows {
             guard window.limitID == "codex", let duration = window.durationMinutes,
                   [300, 10_080].contains(duration), let reset = window.resetsAt,
-                  Double(reset) > now, Double(reset) - snapshot.observedAt <= Double(duration) * 60 + 60,
                   window.usedPercent.isFinite, (0...100).contains(window.usedPercent) else { continue }
+            let previous = windows[window.id]
+            guard Double(reset) > now else {
+                // The old window may still appear briefly at rollover. Keep its anchor until the API reports a new window.
+                if let previous, previous.durationMinutes == duration, let oldReset = previous.resetsAt,
+                   abs(Double(reset) - Double(oldReset)) <= 60 {
+                    next[window.id] = previous
+                }
+                continue
+            }
+            guard Double(reset) - snapshot.observedAt <= Double(duration) * 60 + 60 else { continue }
             next[window.id] = window
-            guard let previous = windows[window.id], previous.durationMinutes == duration,
+            guard let previous, previous.durationMinutes == duration,
                   let oldReset = previous.resetsAt else { continue }
             let delta = Double(reset) - Double(oldReset)
             // Keep a fixed boundary anchor so small timestamp corrections cannot accumulate into a reset.

@@ -115,71 +115,159 @@ struct CodexAPITests {
         #expect(try store.status().apiLastReport?.currentLimits == nil)
     }
 
-    @Test(arguments: ["switched", "profile-unavailable", "success"])
-    func stdioIntegrationRefreshesLimitsAndProfileWithoutDailyUsage(mode: String) async throws {
+    @Test func quotaRefreshReusesEmailOnlyForTheConfirmedWorkspaceAndLogin() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.write("synthetic stamp", to: "auth.json")
+        let first = try await fixture.refresh()
+        let repeated = try await fixture.refresh()
+        #expect(first.accountEmail == "a@example.invalid")
+        #expect(repeated.accountEmail == first.accountEmail)
+        #expect(try fixture.methods() == ["initialize", "limits", "profile", "initialize", "limits"])
+
+        // Same workspace can contain several users. A new login stamp still needs a new profile.
+        try fixture.write("new synthetic stamp", to: "auth.json")
+        try fixture.write(Fixture.profile("new-member", account: "account-a"), to: "profile")
+        let sameWorkspace = try await fixture.refresh()
+        #expect(sameWorkspace.accountEmail == "new-member@example.invalid")
+        #expect(Array(try fixture.methods().suffix(3)) == ["initialize", "limits", "profile"])
+
+        try fixture.write(Self.limits.replacingOccurrences(of: "account-a", with: "account-b"), to: "limits")
+        try fixture.write("", to: "rpc")
+        let mismatch = try await fixture.refresh()
+        #expect(mismatch.currentLimits?.accountID == "account-b" && mismatch.accountEmail == nil)
+        #expect(try fixture.methods() == ["initialize", "limits", "profile"])
+        let stored = try #require(fixture.store.status().apiLastReport)
+        #expect(stored.accountID == "account-b" && stored.accountEmail == nil)
+        try fixture.write(Fixture.profile("b", account: "account-b"), to: "profile")
+        let switched = try await fixture.refresh()
+        #expect(switched.accountEmail == "b@example.invalid")
+        #expect(Array(try fixture.methods().suffix(3)) == ["initialize", "limits", "profile"])
+        #expect(try fixture.store.status().apiLastReport?.accountEmail == "b@example.invalid")
+    }
+
+    @Test(arguments: ["legacy", "profile_error", "no_file"])
+    func quotaProfileFallbacksPreserveAuthoritativeLimits(mode: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        if mode != "no_file" { try fixture.write("synthetic stamp", to: "auth.json") }
+        if mode == "legacy" {
+            try fixture.write(Fixture.profile("a", account: nil), to: "profile")
+        } else if mode == "profile_error" {
+            try fixture.write("", to: "profile-error")
+        }
+        let diagnostics = Mutex<[SynchronizationDiagnostic]>([])
+        let result = try await CodexAPIClient.synchronize(store: fixture.store, executable: fixture.executable,
+            codexHome: fixture.root, onDiagnostic: { diagnostic in diagnostics.withLock { $0.append(diagnostic) } })
+        #expect(try fixture.methods() == ["initialize", "limits", "profile"] + (mode == "legacy" ? ["limits"] : []))
+        #expect(result.currentLimits?.windows.map(\.usedPercent) == [12, 23])
+        #expect(result.currentLimits?.accountID == "account-a")
+        #expect(result.accountEmail == (mode == "profile_error" ? nil : "a@example.invalid"))
+        let captured = diagnostics.withLock { $0 }
+        #expect(captured.count == (mode == "profile_error" ? 1 : 0))
+        if mode == "profile_error" {
+            #expect(captured.first?.operation == "api.account_profile")
+            #expect(captured.first?.rpcMethod == "account/read" && captured.first?.code == -32601)
+            #expect(captured.first?.warning == true)
+            #expect((captured.first?.durationMilliseconds ?? -1) >= 0)
+            #expect(captured.first?.errorMessage != nil)
+        }
+        if mode == "no_file" {
+            _ = try await fixture.refresh()
+            #expect(Array(try fixture.methods().suffix(3)) == ["initialize", "limits", "profile"])
+        }
+    }
+
+    @Test func delayedLimitsAreDiscardedAfterLoginChanges() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.write("synthetic stamp", to: "auth.json")
+        try fixture.write("", to: "pause-first")
+        let old = Task {
+            try await CodexAPIClient.synchronize(store: fixture.store, executable: fixture.executable, codexHome: fixture.root,
+                onCurrentLimits: { _, _ in Issue.record("Superseded limits must not reach the display") })
+        }
+        defer { old.cancel() }
+        let claimed = fixture.root.appendingPathComponent("pause-claimed")
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !FileManager.default.fileExists(atPath: claimed.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: claimed.path))
+        try fixture.write(Self.limits.replacingOccurrences(of: "account-a", with: "account-b"), to: "limits")
+        try fixture.write(Fixture.profile("b", account: "account-b"), to: "profile")
+        try fixture.write("new synthetic stamp", to: "auth.json")
+        try FileManager.default.removeItem(at: claimed)
+        do {
+            _ = try await old.value
+            Issue.record("Expected the old login's request to be discarded")
+        } catch CodexAPIError.accountChanged { }
+        #expect(try fixture.store.status().apiLastReport == nil)
+        let current = try await fixture.refresh()
+        #expect(current.accountID == "account-b" && current.accountEmail == "b@example.invalid")
+    }
+
+    private struct Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
-        let executable = root.appendingPathComponent("codex-fixture")
-        let latestLimits = Self.limits
-            .replacingOccurrences(of: "account-a", with: mode == "switched" ? "account-b" : "account-a")
-            .replacingOccurrences(of: "\"usedPercent\":12", with: "\"usedPercent\":13")
-        let script = """
+        let store: UsageStore
+        var executable: URL { root.appendingPathComponent("codex-fixture") }
+
+        static func profile(_ member: String, account: String?) -> String {
+            let routing = account.map { ",\"workspaceRouting\":{\"chatgptAccountId\":\"\($0)\"}" } ?? ""
+            return #"{"account":{"type":"chatgpt","email":"\#(member)@example.invalid"}\#(routing)}"#
+        }
+
+        init() throws {
+            store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+            try write(CodexAPITests.limits, to: "limits")
+            try write(Self.profile("a", account: "account-a"), to: "profile")
+            try write("""
         #!/bin/sh
         i=0
+        cd "$CODEX_HOME" || exit 1
         while IFS= read -r line; do
-          printf '%s\\n' "$line" >> "$CODEX_HOME/rpc"
           case "$line" in
             *'"method":"initialized"'*) continue ;;
           esac
           i=$((i + 1))
           case "$line" in
             *'account/rateLimits/read'*)
-              case "$i" in
-                4) value='\(latestLimits)' ;;
-                *) value='\(Self.limits)' ;;
-              esac ;;
-            *'account/read'*) value='{"account":{"type":"chatgpt","email":"member@example.com"}}' ;;
-            *) value='{}' ;;
+              method=limits; error=; value=$(cat limits)
+              if [ -f pause-first ]; then
+                mv pause-first pause-claimed
+                while [ -f pause-claimed ]; do sleep 0.01; done
+              fi ;;
+            *'account/read'*) method=profile; error=profile-error; value=$(cat profile) ;;
+            *'account/usage/read'*) exit 1 ;;
+            *) method=initialize; error=; value='{}' ;;
           esac
+          printf '%s\\n' "$method" >> rpc
           printf '%s\\n' '{"method":"notification/example","params":{}}'
-          if [ "$i" = 3 ] && [ '\(mode)' = profile-unavailable ]; then
-            printf '{"id":%s,"error":{"code":-32601,"message":"Profile unavailable"}}\\n' "$i"
+          if [ -n "$error" ] && [ -f "$error" ]; then
+            printf '{"id":%s,"error":{"code":-32601,"message":"secret-must-not-leak"}}\\n' "$i"
             continue
           fi
           printf '{"id":%s,"result":%s}\\n' "$i" "$value"
         done
-        """
-        try script.write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let diagnostics = Mutex<[SynchronizationDiagnostic]>([])
-        let report = try await CodexAPIClient.synchronize(store: store, executable: executable, codexHome: root,
-            onDiagnostic: { diagnostic in diagnostics.withLock { $0.append(diagnostic) } })
-        let rpc = try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8)
-        let requests = try rpc.split(separator: "\n").map {
-            try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+        """, to: "codex-fixture")
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         }
-        #expect(requests.compactMap { $0["method"] as? String } == [
-            "initialize", "initialized", "account/rateLimits/read", "account/read", "account/rateLimits/read"
-        ])
-        let profile = requests.first { $0["method"] as? String == "account/read" }
-        let params = profile?["params"] as? [String: Any]
-        #expect(params?["refreshToken"] as? Bool == false)
-        let captured = diagnostics.withLock { $0 }
-        if mode == "profile-unavailable" {
-            #expect(captured.count == 1)
-            #expect(captured.first?.operation == "api.account_profile")
-            #expect(captured.first?.code == -32601)
-            #expect(captured.first?.rpcMethod == "account/read")
-            #expect(captured.first?.warning == true)
-            #expect((captured.first?.durationMilliseconds ?? -1) >= 0)
-            #expect(captured.first?.errorMessage != nil)
-        } else if mode == "success" { #expect(captured.isEmpty) }
-        else { #expect(captured.first?.reason == "account_changed") }
-        #expect((report.issue != nil) == (mode == "switched"))
-        #expect(report.accountEmail == (mode == "success" ? "member@example.com" : nil))
-        #expect(report.currentLimits?.accountID == (mode == "switched" ? "account-b" : "account-a"))
-        #expect(report.currentLimits?.windows.first(where: { $0.kind == "primary" })?.usedPercent == 13)
+
+        func refresh() async throws -> APISyncReport {
+            try await CodexAPIClient.synchronize(store: store, executable: executable, codexHome: root)
+        }
+
+        func write(_ text: String, to name: String) throws {
+            try text.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+
+        func methods() throws -> [String] {
+            try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8).split(separator: "\n").map(String.init)
+        }
+
+        func remove() {
+            try? FileManager.default.removeItem(at: root)
+        }
     }
 
     @Test func unresponsiveAppServerCleanupAfterSuspensionIsBoundedAndIdempotent() async throws {

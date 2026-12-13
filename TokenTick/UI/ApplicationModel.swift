@@ -213,6 +213,7 @@ final class ApplicationModel {
     var lastSync: SynchronizationReport?
     var limitSession = CurrentLimitSession()
     var currentLimits: CurrentLimitSnapshot? { limitSession.snapshot }
+    var currentLimitEmail: String? { limitSession.accountEmail }
     @ObservationIgnored private var timezoneMonitor: Task<Void, Never>?
     @ObservationIgnored private var loginMonitor: Task<Void, Never>?
     @ObservationIgnored private var loginStamp: CodexLoginStamp?
@@ -237,7 +238,7 @@ final class ApplicationModel {
             return String(localized: "Finding local logs…")
         case .prices: return String(localized: "Updating model prices…")
         case .repricing: return String(localized: "Calculating cost components…")
-        case .api: return String(localized: "Loading server usage…")
+        case .api: return String(localized: "Loading subscription and limits…")
         case .statistics: return String(localized: "Updating statistics cache…")
         }
     }
@@ -362,13 +363,16 @@ final class ApplicationModel {
         let home = LocalUsageScanner.defaultCodexHome
         syncTask = Task { [self] in
             var localScanSucceeded = false
-            defer { isRefreshingAPI = false; isSyncing = false; progress = nil; syncTask = nil; automatic?.finished(localScanSucceeded: localScanSucceeded) }
+            defer {
+                isRefreshingAPI = false; isSyncing = false; progress = nil; syncTask = nil
+                automatic?.finished(localScanSucceeded: localScanSucceeded)
+            }
             do {
                 lastSync = try await UsageSynchronizer(store: store).synchronize(scope: scope, codexHome: home, localDirectories: localDirectories, onProgress: { [weak self] progress in
                     Task { @MainActor in self?.progress = progress }
-                }, onCurrentLimits: { [weak self] snapshot in
+                }, onCurrentLimits: { [weak self] snapshot, email in
                     guard let self else { return }
-                    await self.receiveCurrentLimits(snapshot, generation: limitGeneration)
+                    await self.receiveCurrentLimits(snapshot, email: email, generation: limitGeneration)
                 }, onAPIFailure: { [weak self] in
                     await MainActor.run {
                         self?.checkLoginEnvironment()
@@ -398,12 +402,12 @@ final class ApplicationModel {
 
     func refreshExpiredLimits() async {
         checkLoginEnvironment()
+        // Startup already requests fresh limits when automatic sync is enabled.
+        guard automatic != nil || ProcessInfo.processInfo.environment["TOKENTICK_AUTOSYNC"] == "0" else { return }
         guard let snapshot = currentLimits,
               Date().timeIntervalSince1970 - snapshot.observedAt > 900 else { return }
-        // Wait for an active sync before checking freshness to avoid lost activation requests or duplicate calls.
-        while isSyncing {
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-        }
+        // The API may have failed while the same sync is still scanning logs.
+        await syncTask?.value
         guard !Task.isCancelled else { return }
         checkLoginEnvironment()
         guard let snapshot = currentLimits,
@@ -435,16 +439,23 @@ final class ApplicationModel {
         automatic?.sourceDataInvalidated()
     }
 
-    private func receiveCurrentLimits(_ snapshot: CurrentLimitSnapshot?, generation: Int) async {
+    private func receiveCurrentLimits(_ snapshot: CurrentLimitSnapshot?, email: String?, generation: Int) async {
         checkLoginEnvironment()
         isRefreshingAPI = false
         guard generation == limitSession.generation else { return }
         let previousAccount = limitSession.confirmedAccountID
-        let accepted = limitSession.acceptAPI(snapshot, generation: generation, now: Date().timeIntervalSince1970)
+        let memberChanged = limitSession.isDifferentMember(accountID: snapshot?.accountID, email: email)
+        let accepted = limitSession.acceptAPI(snapshot, email: email, generation: generation, now: Date().timeIntervalSince1970)
         if previousAccount != limitSession.confirmedAccountID { configureCloudSync() }
         if accepted, let snapshot {
+            if memberChanged { resetReminders.invalidate() }
+            automatic?.confirmedLimits(snapshot)
             await resetReminders.receive(snapshot)
+        } else if limitSession.snapshot == nil {
+            automatic?.confirmedLimits(nil)
+            resetReminders.invalidate()
         }
+        checkLoginEnvironment()
         guard generation == limitSession.generation else { return }
         if accepted, let snapshot, let stamp = loginStamp {
             await displayCache.saveAPI(snapshot, login: stamp)
@@ -461,6 +472,7 @@ final class ApplicationModel {
         limitSession.invalidate()
         configureCloudSync()
         resetReminders.invalidate()
+        automatic?.loginChanged()
         return true
     }
 
@@ -470,10 +482,7 @@ final class ApplicationModel {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard let self else { return }
-                if self.checkLoginEnvironment(),
-                   ProcessInfo.processInfo.environment["TOKENTICK_AUTOSYNC"] != "0", !self.isSyncing {
-                    self.synchronize(.api)
-                }
+                self.checkLoginEnvironment()
             }
         }
     }

@@ -5,9 +5,11 @@ import Darwin
 /// nil requests full discovery; an empty set requests metadata collection only.
 public struct CodexLogChanges: Sendable, Equatable {
     public private(set) var directories: Set<String>?
+    public private(set) var hasRolloutActivity = false
 
     public init(directories: Set<String>? = []) { self.directories = directories }
 
+    /// Queue scan paths only. Activity belongs to the original notification and its timestamp.
     public mutating func merge(_ other: Self) {
         guard let incoming = other.directories, directories != nil else { directories = nil; return }
         directories?.formUnion(incoming)
@@ -18,21 +20,32 @@ public struct CodexLogChanges: Sendable, Equatable {
         for (path, flag) in zip(paths, flags) {
             if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged
                 | kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped) != 0 {
-                return Self(directories: nil)
+                if changes == nil { changes = Self() }
+                changes?.merge(Self(directories: nil))
+                continue
             }
             // Preserve /private in FSEvents paths to match the realpath root.
             let path = path.hasSuffix("/") ? String(path.dropLast()) : path
             guard path.hasPrefix(root + "/") else {
-                if path == root { return Self(directories: nil) }
+                if path == root {
+                    if changes == nil { changes = Self() }
+                    changes?.merge(Self(directories: nil))
+                }
                 continue
             }
             let relative = String(path.dropFirst(root.count + 1))
             if relative == "sessions" || relative.hasPrefix("sessions/")
                 || relative == "archived_sessions" || relative.hasPrefix("archived_sessions/") {
-                let directory = flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0
+                let isFile = flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0
+                let directory = isFile
                     ? (relative as NSString).deletingLastPathComponent : relative
                 if changes == nil { changes = Self() }
                 changes?.merge(Self(directories: [directory]))
+                let filename = (relative as NSString).lastPathComponent
+                if isFile, relative.hasPrefix("sessions/"), filename.hasPrefix("rollout-"), filename.hasSuffix(".jsonl"),
+                   flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemModified) != 0 {
+                    changes?.hasRolloutActivity = true
+                }
             } else if relative == ".codex-global-state.json" || relative == "session_index.jsonl"
                 || ((relative.hasPrefix("state_") || relative.hasPrefix("logs_")) && !relative.hasSuffix(".sqlite-shm")) {
                 if changes == nil { changes = Self() }

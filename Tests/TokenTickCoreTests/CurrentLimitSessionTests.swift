@@ -54,6 +54,34 @@ struct CurrentLimitSessionTests {
         #expect(state.snapshot == nil)
     }
 
+    @Test func memberChangeInTheSameWorkspaceStartsAFreshForecast() throws {
+        var state = CurrentLimitSession()
+        let window = try #require(snapshot("workspace").windows.first)
+        state.acceptAPI(snapshot("workspace", time: 1000), email: "member-a@example.invalid", generation: 0, now: 1000)
+        state.acceptAPI(snapshot("workspace", time: 1100), email: "member-a@example.invalid", generation: 0, now: 1100)
+        #expect(state.forecasts.forecast(for: window, now: 1100).sampleCount == 2)
+
+        state.acceptAPI(snapshot("workspace", time: 1200), email: "member-b@example.invalid", generation: 0, now: 1200)
+        #expect(state.accountEmail == "member-b@example.invalid")
+        #expect(state.forecasts.forecast(for: window, now: 1200).sampleCount == 1)
+        let stale = state.acceptAPI(snapshot("workspace", time: 1150), email: "member-a@example.invalid", generation: 0, now: 1200)
+        #expect(!stale && state.accountEmail == "member-b@example.invalid")
+        state.invalidate()
+        #expect(state.accountEmail == nil)
+    }
+
+    @Test func missingAndRestoredEmailPreserveForecastSamples() throws {
+        var state = CurrentLimitSession()
+        let window = try #require(snapshot("workspace").windows.first)
+        let email = "member@example.invalid"
+        state.acceptAPI(snapshot("workspace", time: 1000), email: email, generation: 0, now: 1000)
+        state.acceptAPI(snapshot("workspace", time: 1100), email: nil, generation: 0, now: 1100)
+        #expect(state.accountEmail == nil)
+        state.acceptAPI(snapshot("workspace", time: 1200), email: email, generation: 0, now: 1200)
+        #expect(state.accountEmail == email)
+        #expect(state.forecasts.forecast(for: window, now: 1200).sampleCount == 3)
+    }
+
     @Test func localOrUnconfirmedAccountsCannotBecomeCurrentAndFailuresClearSnapshots() {
         var state = CurrentLimitSession()
         for invalid in [snapshot(nil), snapshot(""), snapshot("a", source: "local"),

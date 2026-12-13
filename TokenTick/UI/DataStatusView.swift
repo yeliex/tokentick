@@ -33,10 +33,10 @@ struct DataStatusView: View {
                 LabeledContent(String(localized: "Last synced date"), value: app.status?.priceLastSuccessDate ?? String(localized: "Not synced yet"))
                 Button(String(localized: "Sync prices and recalculate historical costs")) { app.synchronize(.prices) }.disabled(app.isSyncing)
             }
-            Section(String(localized: "Server statistics")) {
+            Section(String(localized: "Current limits")) {
                 if let report = app.status?.apiLastReport {
                     LabeledContent(String(localized: "Last request"), value: UsageFormatting.timestamp(report.observedAt))
-                    LabeledContent(String(localized: "Subscription account"), value: report.accountEmail ?? String(localized: "Unavailable")).textSelection(.enabled)
+                    LabeledContent(String(localized: "Subscription account"), value: app.currentLimitEmail ?? String(localized: "Unavailable")).textSelection(.enabled)
                     if let issue = report.issue {
                         Label(issue, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
                     }

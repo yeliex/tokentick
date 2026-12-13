@@ -74,6 +74,14 @@ final class AutomaticSyncController {
         schedule.acceptedLog(observedAt: Date(timeIntervalSince1970: observedAt))
         arm()
     }
+    func confirmedLimits(_ snapshot: CurrentLimitSnapshot?) {
+        schedule.confirmedLimits(snapshot)
+        arm()
+    }
+    func loginChanged() {
+        schedule.loginChanged()
+        arm()
+    }
     func cancelled() { schedule.cancelled(); arm() }
     func sourceDataInvalidated() { changed(CodexLogChanges(directories: nil)) }
 
@@ -87,9 +95,10 @@ final class AutomaticSyncController {
         guard let home else { return }
         do {
             watcher = try CodexLogWatcher(codexHome: home) { [weak self] changes in
+                let observedAt = Date()
                 Task { @MainActor in
                     guard let self, self.home == home else { return }
-                    self.changed(changes)
+                    self.changed(changes, observedAt: observedAt)
                 }
             }
             app?.automaticSyncIssue = nil
@@ -111,10 +120,11 @@ final class AutomaticSyncController {
         watch()
     }
 
-    private func changed(_ changes: CodexLogChanges) {
+    private func changed(_ changes: CodexLogChanges, observedAt: Date = Date()) {
         guard home != nil else { return }
         pending.merge(changes)
-        schedule.logsChanged()
+        if changes.hasRolloutActivity { schedule.rolloutActivity(at: observedAt) }
+        schedule.logsChanged(now: observedAt)
         arm()
     }
 
@@ -128,7 +138,7 @@ final class AutomaticSyncController {
         app?.devices.recovered()
         refreshHome()
         // Keep the existing stream so queued sleep-time changes retain their paths.
-        arm()
+        if !synchronizeIfDue() { arm() }
     }
 
     private func synchronizeIfDue() -> Bool {
@@ -142,7 +152,7 @@ final class AutomaticSyncController {
         timer?.cancel(); timer = nil
         guard home != nil, !suspended, let app, !app.isSyncing, !app.isDeletingDeviceData else { return }
         // Check the configured root only; failed watchers are not retried.
-        let delay = min(30, max(0.01, schedule.nextCheck.timeIntervalSinceNow))
+        let delay = min(30, max(0.01, schedule.nextCheck().timeIntervalSinceNow))
         timer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self else { return }

@@ -32,7 +32,7 @@ public struct UsageSynchronizer: Sendable {
                             codexExecutable: URL? = nil,
                             localDirectories: [String]? = nil,
                             onProgress: (@Sendable (SynchronizationProgress) -> Void)? = nil,
-                            onCurrentLimits: (@Sendable (CurrentLimitSnapshot?) async -> Void)? = nil,
+                            onCurrentLimits: (@Sendable (CurrentLimitSnapshot?, String?) async -> Void)? = nil,
                             onAPIFailure: (@Sendable () async -> Void)? = nil,
                             onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)? = nil) async throws -> SynchronizationReport {
         let task = Task.detached(priority: .utility) {
@@ -48,10 +48,9 @@ public struct UsageSynchronizer: Sendable {
                             let result = try await CodexAPIClient.synchronize(store: store, executable: codexExecutable, codexHome: codexHome,
                                 onCurrentLimits: onCurrentLimits, onFailure: {
                                     if let onAPIFailure { await onAPIFailure() }
-                                    else { await onCurrentLimits?(nil) }
+                                    else { await onCurrentLimits?(nil, nil) }
                                 }, onDiagnostic: onDiagnostic)
                             report.api = result
-                            if let issue = result.issue { report.issues.append(issue) }
                             if !result.accountAvailable {
                                 onDiagnostic?(SynchronizationDiagnostic(operation: "api.account", reason: "missing_account", warning: true))
                                 report.issues.append(String(localized: "The server did not provide a verifiable account identity.", bundle: .module)) }

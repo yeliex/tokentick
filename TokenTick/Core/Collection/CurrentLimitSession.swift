@@ -4,6 +4,7 @@ import Foundation
 public struct CurrentLimitSession: Sendable {
     public private(set) var generation = 0
     public private(set) var snapshot: CurrentLimitSnapshot?
+    public private(set) var accountEmail: String?
     private var apiObservedAt: Double?
     public var confirmedAccountID: String? { apiObservedAt == nil ? nil : snapshot?.accountID }
     public private(set) var forecasts = LimitForecastHistory()
@@ -13,6 +14,7 @@ public struct CurrentLimitSession: Sendable {
     public mutating func invalidate() {
         generation += 1
         snapshot = nil
+        accountEmail = nil
         apiObservedAt = nil
         forecasts.confirmAccount(nil)
     }
@@ -29,17 +31,26 @@ public struct CurrentLimitSession: Sendable {
         return true
     }
 
+    /// Missing profile data alone cannot establish a member switch within a workspace.
+    public func isDifferentMember(accountID: String?, email: String?) -> Bool {
+        guard let accountEmail, let email else { return false }
+        return snapshot?.accountID == accountID && accountEmail != email
+    }
+
     @discardableResult
-    public mutating func acceptAPI(_ value: CurrentLimitSnapshot?, generation: Int, now: Double) -> Bool {
+    public mutating func acceptAPI(_ value: CurrentLimitSnapshot?, email: String? = nil, generation: Int, now: Double) -> Bool {
         guard generation == self.generation else { return false }
         guard let value, value.source == "api", let account = value.accountID, !account.isEmpty,
               value.observedAt.isFinite, value.observedAt <= now, now - value.observedAt <= 900 else {
             snapshot = nil
+            accountEmail = nil
             apiObservedAt = nil
             forecasts.confirmAccount(nil)
             return false
         }
         if let snapshot, value.observedAt < snapshot.observedAt { return false }
+        if isDifferentMember(accountID: account, email: email) { forecasts.confirmAccount(nil) }
+        accountEmail = email
         forecasts.confirmAccount(account)
         snapshot = value
         apiObservedAt = value.observedAt

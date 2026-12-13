@@ -79,7 +79,7 @@ struct SynchronizationTests {
                 let deadline = Date().addingTimeInterval(5)
                 while !published.withLock({ $0 }), Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
                 #expect(published.withLock { $0 })
-            }, onCurrentLimits: { snapshot in
+            }, onCurrentLimits: { snapshot, _ in
                 #expect(snapshot?.accountID == "account-a")
                 published.withLock { $0 = true }
             })
@@ -133,13 +133,15 @@ struct SynchronizationTests {
         let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
         _ = try store.savePrices(UsagePricingTests.prices(date: date), date: date)
         let executable = try accountFixture(root: root)
+        try Data().write(to: root.appendingPathComponent("auth.json"))
         try writeLog(root: root, malformed: false)
         try writeLog(root: root, malformed: false, id: "00000000-0000-0000-0000-000000000008")
+        let synchronizer = UsageSynchronizer(store: store)
         let blocked = root.appendingPathComponent("block-final-limits")
         try Data().write(to: blocked)
 
         let task = Task {
-            try await UsageSynchronizer(store: store).synchronize(codexHome: root, codexExecutable: executable)
+            try await synchronizer.synchronize(codexHome: root, codexExecutable: executable)
         }
         defer { task.cancel() }
         let refreshStarted = root.appendingPathComponent("final-limits-started").path
@@ -154,10 +156,20 @@ struct SynchronizationTests {
         let report = try await task.value
         #expect(report.scan?.insertedRequests == 2)
         #expect(report.api?.accountAvailable == true)
-        let commands = try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8)
-        #expect(commands.components(separatedBy: "account/rateLimits/read").count == 4)
-        #expect(!commands.contains("account/usage/read"))
-        #expect(commands.components(separatedBy: "account/read").count == 3)
+        let rpc = root.appendingPathComponent("rpc")
+        let startup = try String(contentsOf: rpc, encoding: .utf8)
+        #expect(startup.components(separatedBy: "account/rateLimits/read").count == 4)
+        #expect(startup.components(separatedBy: "account/read").count == 3)
+        #expect(!startup.contains("account/usage/read"))
+
+        for scope: SynchronizationScope in [.api, .remote] {
+            try Data().write(to: rpc)
+            let refresh = try await synchronizer.synchronize(scope: scope, codexHome: root, codexExecutable: executable)
+            #expect(refresh.api?.accountAvailable == true)
+            let next = try String(contentsOf: rpc, encoding: .utf8)
+            #expect(next.components(separatedBy: "account/rateLimits/read").count == 2)
+            #expect(!next.contains("account/read") && !next.contains("account/usage/read"))
+        }
     }
 
     @Test func knownAccountsAndUnchangedFilesDoNotQuerySourceLogin() async throws {
@@ -210,7 +222,7 @@ struct SynchronizationTests {
         let diagnostics = Mutex<[SynchronizationDiagnostic]>([])
         let report = try await UsageSynchronizer(store: store).synchronize(scope: .api, codexHome: root,
             codexExecutable: root.appendingPathComponent("missing-codex"),
-            onCurrentLimits: { _ in Issue.record("A transport failure must not clear cached display data") },
+            onCurrentLimits: { _, _ in Issue.record("A transport failure must not clear cached display data") },
             onAPIFailure: { failed.withLock { $0 = true } },
             onDiagnostic: { diagnostic in diagnostics.withLock { $0.append(diagnostic) } })
         #expect(diagnostics.withLock { $0.count } == 1)
@@ -257,6 +269,7 @@ struct SynchronizationTests {
                 while [ -f "$CODEX_HOME/block-final-limits" ]; do sleep 0.01; done
               fi
               value='\(CodexAPITests.limits)' ;;
+            *'account/read'*) value='{"account":{"type":"chatgpt","email":"member@example.test"}}' ;;
             *) value='{}' ;;
           esac
           printf '{"id":%s,"result":%s}\\n' "$i" "$value"

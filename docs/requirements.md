@@ -94,7 +94,11 @@ Assign each UTC date to noon UTC+8 on the same calendar date for cycle attributi
 
 Current-limit cards belong to the confirmed Codex login. Cache the latest API display snapshot in `api.json`, scoped to the Codex root and authentication-file metadata. Restore matching cached cards at startup, retaining their original observation time, then refresh in the background. Do not cache authentication contents or raw API responses. Cached data does not confirm a live login session or seed forecasts. Run startup API requests and local log collection concurrently. Publish validated API results without waiting for log collection, database write locks, or pricing. Failure to obtain limits must not block local collection.
 
+Show the plan and limits from the limits response even if the profile is unavailable or belongs to another workspace. Hide an unverified email. When the email disappears or becomes available, preserve forecast samples and the baseline for reset reminders.
+
 Fresh logs may advance API-confirmed windows within the same login session. Window changes, resets, or missing identity require API confirmation. Clear old snapshots and forecasts on login changes and reject late results from the previous session. A recent historical log cannot establish the currently signed-in account.
+
+Automatic limit refresh uses a five-minute interval when this Mac has recorded Codex work in the preceding five minutes and a 30-minute interval otherwise. A known five-hour or seven-day reset can bring the next check forward. If the check fails or still shows the expired window, check once more five minutes later, then resume the normal interval. Fresh, accepted main-limit logs may defer a regular refresh within the reset and 30-minute limits. An unexpected early reset during idle time may wait until the next check. Sleep pauses automatic work. On wake, process an overdue refresh once. A new API snapshot is required to confirm a reset.
 
 Show the main `codex` bucket prominently and other buckets as secondary cards. Windows with the same limit ID share a card, with separate percentages and periods. Use the API's plan name, credit balance, available reset count, and returned expiry details when present; do not infer missing balances, plan multipliers, or expiry dates. Reset credits are information, not an action to redeem them.
 
@@ -102,7 +106,7 @@ The default percentage text shows remaining allowance, configurable to used perc
 
 The Overview current-limits module has a dedicated upper-right refresh button that requests API data without scanning local logs or refreshing remote devices and prices. It is unavailable during synchronization, device-data deletion, or database initialization, and becomes a small loading indicator while requesting the API without replacing cached cards. A failed refresh retains the last known snapshot; a confirmed missing account clears it. Cache files are disposable, atomically replaced on successful refresh, and stored beside the TokenTick database. Invalid or missing files fall back to live fetching.
 
-Within the same login session, an expired observation may remain visible as the latest known snapshot while the app silently refreshes on window activation. Stale observations cannot support forecasts.
+Within the same login session, an expired observation may remain visible as the latest known snapshot while the app silently refreshes on window activation or menu opening. If synchronization is in progress, wait for it to finish and refresh only if the snapshot is still stale. Stale observations cannot support forecasts.
 
 ### Forecasts
 

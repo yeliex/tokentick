@@ -61,6 +61,7 @@ public struct SynchronizationDiagnostic: Sendable {
             case .oversizedResponse: reason = "oversized_response"
             case .rpc(let rpcCode, _): reason = "rpc_error"; code = rpcCode
             case .invalidStatistics: reason = "invalid_statistics"
+            case .accountChanged: reason = "account_changed"
             }
         } else if let price = error as? PriceSynchronizer.SyncError {
             switch price {

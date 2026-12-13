@@ -24,7 +24,7 @@
 "The Codex statistics request timed out." = "Codex 统计接口读取超时。";
 "The Codex statistics response exceeds the 4 MiB limit." = "Codex 统计响应超过 4 MiB 限制。";
 "The Zstandard file is incomplete." = "Zstandard 文件不完整。";
-"The account changed during the request." = "读取期间账号发生切换。";
+"The Codex account changed during the request. The result was discarded." = "读取期间 Codex 账号发生切换，未采用本次结果。";
 "The cost exceeds the integer nanoUSD range. No approximate result was written." = "金额超出整数纳美元范围，未写入近似结果。";
 "The fork log has no verifiable inheritance boundary. Import was paused to avoid double counting." = "fork 日志缺少可验证的继承边界，暂停入库以避免重复统计。";
 "The models.dev request failed (HTTP %lld). Existing prices were kept." = "models.dev 请求失败（HTTP %lld），保留已有价格。";

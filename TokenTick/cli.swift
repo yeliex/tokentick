@@ -60,7 +60,7 @@ struct TokenTickCommand {
                 let store = try UsageStore(databaseURL: options.database)
                 let report = try await CodexAPIClient.synchronize(store: store, executable: options.codexExecutable, codexHome: options.codexHome)
                 try printJSON(report)
-                if report.issue != nil || !report.accountAvailable { exit(1) }
+                if !report.accountAvailable { exit(1) }
             case "current-limits":
                 let store = try UsageStore(databaseURL: options.database)
                 let report = try await CodexAPIClient.synchronize(store: store, executable: options.codexExecutable, codexHome: options.codexHome)

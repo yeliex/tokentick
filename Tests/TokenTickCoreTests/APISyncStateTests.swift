@@ -3,17 +3,9 @@ import Testing
 @testable import TokenTickCore
 
 struct APISyncStateTests {
-    @Test func subscriptionEmailRequiresStableAccountAndSurvivesReportStorage() throws {
-        let account = try JSONDecoder().decode(CodexAccountResponse.self,
-            from: Data(#"{"account":{"type":"chatgpt","email":"member@example.com"}}"#.utf8))
+    @Test func confirmedSubscriptionEmailSurvivesReportStorage() throws {
         let limits = try JSONDecoder().decode(CodexRateLimits.self, from: Data(CodexAPITests.limits.utf8))
-        let switched = try JSONDecoder().decode(CodexRateLimits.self,
-            from: Data(#"{"accountId":"another","rateLimits":{}}"#.utf8))
-        #expect(account.subscriptionEmail(before: limits, after: switched) == nil)
-        let email = account.subscriptionEmail(before: limits, after: limits)
-        #expect(email == "member@example.com")
-        let apiKey = try JSONDecoder().decode(CodexAccountResponse.self, from: Data(#"{"account":{"type":"apiKey"}}"#.utf8))
-        #expect(apiKey.subscriptionEmail(before: limits, after: limits) == nil)
+        let email = "member@example.com"
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))

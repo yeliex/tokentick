@@ -46,10 +46,18 @@ public struct CodexAPIClient: Sendable {
 
     public static func synchronize(store: UsageStore, executable: URL? = nil,
                                    codexHome: URL = LocalUsageScanner.defaultCodexHome,
-                                   onCurrentLimits: (@Sendable (CurrentLimitSnapshot?) async -> Void)? = nil,
+                                   onCurrentLimits: (@Sendable (CurrentLimitSnapshot?, String?) async -> Void)? = nil,
                                    onFailure: (@Sendable () async -> Void)? = nil,
                                    onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)? = nil) async throws -> APISyncReport {
         let task = Task.detached(priority: .utility) {
+            let login = CodexLoginStamp(home: codexHome)
+            let requestedAt = Date()
+            let validateLogin = {
+                try Task.checkCancellation()
+                guard login == CodexLoginStamp(home: codexHome) else {
+                    throw CodexAPIError.accountChanged
+                }
+            }
             var operation = "api.executable"
             var activeSession: CodexAPISession?
             do {
@@ -59,41 +67,66 @@ public struct CodexAPIClient: Sendable {
                 activeSession = session
                 defer { session.close() }
                 operation = "api.limits"
-                let before: CodexRateLimits = try session.request("account/rateLimits/read")
-                // Email is display-only; failure to fetch it must not block limit synchronization.
-                let account: CodexAccountResponse?
-                do { account = try session.request("account/read", params: ["refreshToken": false]) }
-                catch {
-                    try Task.checkCancellation()
-                    account = nil
-                    onDiagnostic?(session.diagnostic(error: error, operation: "api.account_profile", warning: true))
+                var limits: CodexRateLimits = try session.request("account/rateLimits/read")
+                var observedAt = Date()
+                var limitsSourceJSON = session.lastResponseJSON
+                try validateLogin()
+                var email: String?
+                if let accountID = limits.accountID {
+                    email = store.apiProfile.withLock { cached in
+                        guard let profile = cached, profile.login == login, profile.accountID == accountID else {
+                            cached = nil
+                            return nil
+                        }
+                        return profile.email
+                    }
+                    if email == nil {
+                        do {
+                            let profile: CodexAccountResponse = try session.request("account/read", params: ["refreshToken": false])
+                            if profile.accountID == accountID {
+                                email = profile.subscriptionEmail
+                            } else if profile.accountID == nil, login.hasAuthenticationFile, let candidate = profile.subscriptionEmail {
+                                // Only older profiles without a workspace ID need a second limits read to verify the email.
+                                try validateLogin()
+                                limits = try session.request("account/rateLimits/read")
+                                observedAt = Date()
+                                limitsSourceJSON = session.lastResponseJSON
+                                if limits.accountID == accountID { email = candidate }
+                            }
+                        } catch {
+                            try validateLogin()
+                            onDiagnostic?(session.diagnostic(error: error, operation: "api.account_profile", warning: true))
+                        }
+                    }
                 }
-                // Verify that the display email and the latest limits belong to the same login.
-                let after: CodexRateLimits = try session.request("account/rateLimits/read")
-                var issue: String?
-                if before.accountId != after.accountId {
-                    onDiagnostic?(SynchronizationDiagnostic(operation: "api.account", reason: "account_changed", warning: true))
-                    issue = String(localized: "The account changed during the request.", bundle: .module)
-                }
-                try Task.checkCancellation()
-                let observedAt = Date()
+                try validateLogin()
                 operation = "api.validation"
-                let report = try UsageStore.prepareAPIObservation(limits: after, observedAt: observedAt, issue: issue,
-                                                    limitsSourceJSON: session.lastResponseJSON,
-                                                    accountEmail: account?.subscriptionEmail(before: before, after: after))
+                let report = try UsageStore.prepareAPIObservation(limits: limits, observedAt: observedAt,
+                    limitsSourceJSON: limitsSourceJSON, accountEmail: email)
+                store.apiProfile.withLock { cached in
+                    if login.hasAuthenticationFile, let accountID = limits.accountID, let email {
+                        cached = (login, accountID, email)
+                    } else {
+                        cached = nil
+                    }
+                }
+                try validateLogin()
                 // Display validated limits before waiting for the log scanner's database write lock.
-                await onCurrentLimits?(report.currentLimits)
-                try Task.checkCancellation()
+                await onCurrentLimits?(report.currentLimits, email)
                 operation = "api.storage"
-                try store.saveAPIObservation(report, observedAt: observedAt)
+                try store.saveAPIObservation(report, observedAt: observedAt, validateLogin: validateLogin)
                 return report
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch CodexAPIError.accountChanged {
+                throw CodexAPIError.accountChanged
             } catch {
-                try Task.checkCancellation()
+                try validateLogin()
                 onDiagnostic?(operation == "api.limits"
                     ? activeSession?.diagnostic(error: error, operation: operation) ?? SynchronizationDiagnostic(error: error, operation: operation)
                     : SynchronizationDiagnostic(error: error, operation: operation))
                 await onFailure?()
-                try store.saveAPIFailure(error.localizedDescription)
+                try store.saveAPIFailure(error.localizedDescription, observedAt: requestedAt, validateLogin: validateLogin)
                 throw error
             }
         }
@@ -103,6 +136,7 @@ public struct CodexAPIClient: Sendable {
 
 enum CodexAPIError: Error, LocalizedError {
     case missingExecutable, timeout, processExited, invalidResponse, oversizedResponse, rpc(Int, message: String? = nil), invalidStatistics
+    case accountChanged
     var errorDescription: String? {
         switch self {
         case .missingExecutable: String(localized: "Codex CLI executable not found. Specify the codex path.", bundle: .module)
@@ -112,6 +146,7 @@ enum CodexAPIError: Error, LocalizedError {
         case .oversizedResponse: String(localized: "The Codex statistics response exceeds the 4 MiB limit.", bundle: .module)
         case .rpc(let code, _): String(localized: "The Codex statistics API returned error \(code). Existing history was kept.", bundle: .module)
         case .invalidStatistics: String(localized: "Codex returned invalid limit data. No data was written.", bundle: .module)
+        case .accountChanged: String(localized: "The Codex account changed during the request. The result was discarded.", bundle: .module)
         }
     }
 }

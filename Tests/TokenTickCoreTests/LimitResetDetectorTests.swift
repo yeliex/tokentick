@@ -22,6 +22,14 @@ struct LimitResetDetectorTests {
         #expect(detector.observe(snapshot(time: 18_100, reset: 36_000, used: 3), now: 18_100).isEmpty)
     }
 
+    @Test func expiredWindowAtRolloverKeepsBaselineUntilANewAPIBoundary() {
+        var detector = LimitResetDetector()
+        #expect(detector.observe(snapshot(time: 17_990), now: 17_990).isEmpty)
+        #expect(detector.observe(snapshot(time: 18_000, used: 0), now: 18_000).isEmpty)
+        #expect(detector.observe(snapshot(time: 18_001, reset: 36_000, used: 0, source: "local"), now: 18_001).isEmpty)
+        #expect(detector.observe(snapshot(time: 18_300, reset: 36_000, used: 2), now: 18_300).count == 1)
+    }
+
     @Test func earlyWeeklyReset() {
         var detector = LimitResetDetector()
         #expect(detector.observe(snapshot(time: 1000, reset: 604_800, duration: 10_080), now: 1000).isEmpty)

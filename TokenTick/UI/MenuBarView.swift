@@ -8,12 +8,6 @@ struct MenuBarView: View {
     @Environment(ApplicationModel.self) private var app
     @State private var isPresented = false
 
-    private var email: String? {
-        guard let account = app.currentLimits?.accountID,
-              let report = app.status?.apiLastReport, report.accountID == account else { return nil }
-        return report.accountEmail
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if subscriptionLoading {
@@ -83,7 +77,7 @@ struct MenuBarView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Codex").font(.headline).fixedSize()
                     Spacer(minLength: 0)
-                    if let email {
+                    if let email = app.currentLimitEmail {
                         Text(email).font(.caption).lineLimit(1).truncationMode(.middle).help(email)
                     }
                 }

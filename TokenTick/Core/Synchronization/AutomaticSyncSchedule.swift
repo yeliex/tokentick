@@ -2,8 +2,13 @@ import Foundation
 
 /// Schedule triggers only; scans, prices, and API calls use the shared synchronization entry point.
 public struct AutomaticSyncSchedule: Sendable {
-    private var remoteDue: Date
-    private var remoteDeadline: Date
+    private let startup: Date
+    private var lastRemoteStart: Date?
+    private var lastRolloutActivity: Date?
+    private var limitLogDeferral: Date?
+    private var limitResets: [Date] = []
+    private var resetRetry: (boundaries: ClosedRange<Date>, due: Date)?
+    private var loginRefreshDue: Date?
     private var localAllowed: Date
     private var changedAt: Date?
     private var menuRefreshRequested = false
@@ -13,11 +18,29 @@ public struct AutomaticSyncSchedule: Sendable {
     private var watcherAvailable = true
 
     public init(now: Date = Date()) {
-        changedAt = now; remoteDue = now; remoteDeadline = now; localAllowed = now
+        startup = now; changedAt = now; localAllowed = now
     }
 
-    public var nextCheck: Date {
-        min(remoteDue, localDue)
+    public func nextCheck(now: Date = Date()) -> Date {
+        min(remoteCheck(now: now), limitCheck, localDue)
+    }
+
+    private func remoteCheck(now: Date) -> Date {
+        guard let lastRemoteStart else { return max(quietUntil, startup) }
+        let idleDeadline = lastRemoteStart.addingTimeInterval(1800)
+        guard let lastRolloutActivity, (0...300).contains(now.timeIntervalSince(lastRolloutActivity)) else {
+            return max(quietUntil, idleDeadline)
+        }
+        let activeDeadline = max(lastRemoteStart.addingTimeInterval(300), limitLogDeferral ?? .distantPast)
+        return max(quietUntil, min(activeDeadline, idleDeadline))
+    }
+
+    private var nextReset: Date {
+        limitResets.filter { $0 > (lastRemoteStart ?? .distantPast) }.min() ?? .distantFuture
+    }
+
+    private var limitCheck: Date {
+        max(quietUntil, min(loginRefreshDue ?? .distantFuture, nextReset, resetRetry?.due ?? .distantFuture))
     }
 
     private var localDue: Date {
@@ -37,6 +60,10 @@ public struct AutomaticSyncSchedule: Sendable {
         changedAt = min(changedAt ?? .distantFuture, now.addingTimeInterval(2))
     }
 
+    public mutating func rolloutActivity(at date: Date = Date()) {
+        lastRolloutActivity = max(lastRolloutActivity ?? .distantPast, date)
+    }
+
     public mutating func applicationActive(_ active: Bool) {
         isActive = active
         if let lastLocalStart {
@@ -50,10 +77,16 @@ public struct AutomaticSyncSchedule: Sendable {
     }
 
     public mutating func takeDueScope(now: Date = Date()) -> SynchronizationScope? {
-        guard now >= nextCheck else { return nil }
-        let local = now >= localDue
-        let remote = now >= remoteDue
-        let scope: SynchronizationScope = remote ? (local ? .all : .remote) : .local
+        let scope: SynchronizationScope
+        if now >= remoteCheck(now: now) {
+            scope = now >= localDue ? .all : .remote
+        } else if now >= limitCheck {
+            scope = .api
+        } else if now >= localDue {
+            scope = .local
+        } else {
+            return nil
+        }
         started(scope, now: now)
         return scope
     }
@@ -66,14 +99,42 @@ public struct AutomaticSyncSchedule: Sendable {
             menuRefreshRequested = false
         }
         if scope == .all || scope == .api || scope == .remote {
-            remoteDue = now.addingTimeInterval(300)
-            remoteDeadline = now.addingTimeInterval(1800)
+            // A wake check can cover both resets. Only newly due windows qualify for a retry.
+            let boundary = nextReset
+            if now >= boundary {
+                resetRetry = (boundary...now, now.addingTimeInterval(300))
+            } else if let resetRetry, now >= resetRetry.due {
+                self.resetRetry = nil
+            }
+            lastRemoteStart = now
+            limitLogDeferral = nil
+            loginRefreshDue = nil
         }
     }
 
+    public mutating func confirmedLimits(_ snapshot: CurrentLimitSnapshot?) {
+        // A log can update usage within a window but only the API sets the reset boundaries.
+        limitResets = snapshot?.windows.compactMap { window in
+            guard window.limitID == "codex", window.durationMinutes == 300 || window.durationMinutes == 10_080,
+                  let reset = window.resetsAt else { return nil }
+            return Date(timeIntervalSince1970: Double(reset))
+        } ?? []
+        if let resetRetry, !limitResets.contains(where: resetRetry.boundaries.contains) {
+            self.resetRetry = nil
+        }
+    }
+
+    public mutating func loginChanged(now: Date = Date()) {
+        limitResets = []
+        resetRetry = nil
+        limitLogDeferral = nil
+        loginRefreshDue = now
+    }
+
     public mutating func acceptedLog(observedAt: Date, now: Date = Date()) {
-        guard observedAt <= now, now.timeIntervalSince(observedAt) <= 300 else { return }
-        remoteDue = max(remoteDue, min(remoteDeadline, observedAt.addingTimeInterval(300)))
+        guard observedAt <= now, now.timeIntervalSince(observedAt) <= 300,
+              limitResets.allSatisfy({ $0 > now }) else { return }
+        limitLogDeferral = max(limitLogDeferral ?? .distantPast, observedAt.addingTimeInterval(300))
     }
 
     public mutating func cancelled(now: Date = Date()) {
@@ -81,6 +142,5 @@ public struct AutomaticSyncSchedule: Sendable {
         menuRefreshRequested = false
         quietUntil = now.addingTimeInterval(60)
         localAllowed = max(localAllowed, quietUntil)
-        remoteDue = max(remoteDue, quietUntil)
     }
 }

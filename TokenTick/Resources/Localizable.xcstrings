@@ -1533,17 +1533,6 @@
         }
       }
     },
-    "Loading server usage…": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "读取服务端用量…"
-          }
-        }
-      }
-    },
     "Loading subscription and limits…": {
       "extractionState": "manual",
       "localizations": {
@@ -2398,17 +2387,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "选中时间"
-          }
-        }
-      }
-    },
-    "Server statistics": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务端统计"
           }
         }
       }
