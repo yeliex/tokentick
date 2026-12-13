@@ -43,7 +43,7 @@ struct MenuUsageView: View {
                         } else {
                             let title = period == .day ? String(localized: "Today") : String(localized: "Last \(period.title)")
                             Button(action: openOverview) {
-                                usageTile(title, total: report?.total, loading: report == nil)
+                                usageTile(title, total: report?.total, loading: report == nil, showsSource: period == .day)
                             }.buttonStyle(.plain)
                         }
                     }
@@ -87,7 +87,8 @@ struct MenuUsageView: View {
         }
     }
 
-    private func usageTile(_ title: String, total: UsageSummary?, loading: Bool, cycleStart: Double? = nil) -> some View {
+    private func usageTile(_ title: String, total: UsageSummary?, loading: Bool, cycleStart: Double? = nil,
+                           showsSource: Bool = false) -> some View {
         let amount = total?.knownAmountNanoUSD
         let tokenCount = total?.reportedTokens
         let apiAmount = total?.apiKnownAmountNanoUSD
@@ -102,8 +103,8 @@ struct MenuUsageView: View {
                     Text(Date(timeIntervalSince1970: cycleStart), format: style).font(.caption2).foregroundStyle(.tertiary)
                 }
                 Spacer(minLength: 2)
-                if app.cloudUsageEnabled {
-                    Text(app.selectedUsageSource.title).font(.caption2).fixedSize()
+                if showsSource && app.cloudUsageEnabled {
+                    Text(app.selectedUsageSource.title).font(.caption2).foregroundStyle(.tertiary).fixedSize()
                 }
             }.font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             if loading {
@@ -158,9 +159,6 @@ struct MenuUsageView: View {
                 Text(report.trend.compactMap { $0.summary.knownAmountNanoUSD }.max().map {
                     "$" + (Double($0) / 1_000_000_000).formatted(.number.notation(.compactName).precision(.fractionLength(0)).locale(Locale(identifier: "en_US")))
                 } ?? "—").foregroundStyle(UsageChartColors.money)
-                if app.cloudUsageEnabled {
-                    Text(report.source.title).foregroundStyle(.secondary).fixedSize()
-                }
             }.font(.caption2).monospacedDigit()
             Chart {
                 if tokenPeak != nil {
