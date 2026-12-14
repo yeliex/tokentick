@@ -40,9 +40,9 @@ Keep source access separate from shared parsing, pricing, deduplication, and sto
 
 Use synthetic data and the isolated Docker SSH fixture for automated tests. Never embed or connect to personal devices, credentials, or private paths in test fixtures. Preserve the user's SSH configuration and clean up only subprocesses owned by TokenTick.
 
-## Pre-release simplicity
+## Schema and compatibility
 
-The app has not launched. Do not preserve old TokenTick preferences, internal Chinese identifiers, output formats, or schema versions through compatibility shims. Use English identifiers and localized display labels. Keep one current schema and rebuild development databases from logs when it changes.
+Do not preserve old TokenTick preferences, internal Chinese identifiers, output formats, or schema versions through compatibility shims. Use English identifiers and localized display labels. Keep one current schema and rebuild development databases from logs when it changes.
 
 This does not remove support for historical Codex source formats, source identity checks, or restart/cancellation recovery. Those are current ingestion requirements. Minimal parser/file-state JSON is appropriate for checkpoints that are not queried field-by-field; full evidence and price-source JSON is not.
 
