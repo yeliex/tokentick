@@ -49,7 +49,7 @@ public struct CodexAPIClient: Sendable {
                                    onCurrentLimits: (@Sendable (CurrentLimitSnapshot?, String?) async -> Void)? = nil,
                                    onFailure: (@Sendable () async -> Void)? = nil,
                                    onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)? = nil) async throws -> APISyncReport {
-        let task = Task.detached(priority: .utility) {
+        let task = ActivityLog.detached(priority: .utility) {
             let login = CodexLoginStamp(home: codexHome)
             let requestedAt = Date()
             let validateLogin = {
@@ -154,6 +154,7 @@ enum CodexAPIError: Error, LocalizedError {
 /// Use within one background task; no persistent daemon and no reading or copying auth.json.
 final class CodexAPISession {
     private let process: Process
+    private let remote: Bool
     private let input = Pipe()
     private let output = Pipe()
     private var buffer = Data()
@@ -182,8 +183,9 @@ final class CodexAPISession {
         try self.init(process: process, timeout: timeout)
     }
 
-    init(process: Process, timeout: TimeInterval = 30) throws {
+    init(process: Process, timeout: TimeInterval = 30, remote: Bool = false) throws {
         self.process = process
+        self.remote = remote
         self.timeout = timeout
         process.standardInput = input
         process.standardOutput = output
@@ -224,10 +226,25 @@ final class CodexAPISession {
     func request<Result: Decodable>(_ method: String, params: [String: Any] = [:],
                                     captureResponse: Bool = true) throws -> Result {
         // Diagnostics include only the allowlisted method name.
-        lastRequestMethod = ["initialize", "account/rateLimits/read", "account/read"].contains(method) ? method : nil
+        lastRequestMethod = ["initialize", "account/rateLimits/read", "account/read", "getAuthStatus"].contains(method) ? method : nil
         let startedAt = ProcessInfo.processInfo.systemUptime
         durationMilliseconds = nil
-        defer { durationMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000) }
+        let operation = (remote ? "ssh.rpc." : "rpc.") + (lastRequestMethod ?? "other")
+        do {
+            let result: Result = try exchange(method, params: params, captureResponse: captureResponse)
+            durationMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+            ActivityLog.record(operation, result: "success", durationMS: durationMilliseconds)
+            return result
+        } catch {
+            durationMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+            let diagnostic = SynchronizationDiagnostic(error: error, operation: operation)
+            ActivityLog.record(operation, result: diagnostic.isCancellation ? "cancelled" : "failure",
+                               reason: diagnostic.reason, durationMS: durationMilliseconds, code: diagnostic.code)
+            throw error
+        }
+    }
+
+    private func exchange<Result: Decodable>(_ method: String, params: [String: Any], captureResponse: Bool) throws -> Result {
         lastResponseJSON = nil
         nextID += 1
         try write(["id": nextID, "method": method, "params": params])

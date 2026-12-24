@@ -23,7 +23,8 @@ public enum CloudUsageClient {
     }
 
     public static func fetch(executable: URL? = nil, codexHome: URL, accountID: String,
-                             dates: ClosedRange<String>) async throws -> Batch {
+                             dates: ClosedRange<String>,
+                             onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)? = nil) async throws -> Batch {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
@@ -31,38 +32,58 @@ public enum CloudUsageClient {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         return try await fetch(executable: executable, codexHome: codexHome, accountID: accountID,
-                               dates: dates, session: session)
+                               dates: dates, session: session, onDiagnostic: onDiagnostic)
     }
 
     static func fetch(executable: URL?, codexHome: URL, accountID: String,
-                      dates: ClosedRange<String>, session: URLSession) async throws -> Batch {
-        let task = Task.detached(priority: .utility) {
-            try Task.checkCancellation()
-            let executables = try CodexAPIClient.resolveExecutables(explicit: executable)
-            let codex = try CodexAPIClient.openSession(executables: executables, codexHome: codexHome)
+                      dates: ClosedRange<String>, session: URLSession,
+                      onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)? = nil) async throws -> Batch {
+        let task = ActivityLog.detached(priority: .utility) {
+            let codex: CodexAPISession
+            let token: String
+            do {
+                try Task.checkCancellation()
+                let executables = try CodexAPIClient.resolveExecutables(explicit: executable)
+                codex = try CodexAPIClient.openSession(executables: executables, codexHome: codexHome)
+                try Task.checkCancellation()
+                token = try accessToken(codex: codex, accountID: accountID)
+            } catch {
+                if !Task.isCancelled && !(error is CancellationError) {
+                    let api = (error as? CodexAPIError).map { SynchronizationDiagnostic(error: $0, operation: "cloud_usage.auth") }
+                    let reason = api?.reason ?? failureReason(error)
+                    ActivityLog.record("cloud_usage.auth", result: "failure", reason: reason, code: api?.code)
+                    onDiagnostic?(SynchronizationDiagnostic(operation: "cloud_usage.auth", reason: reason, code: api?.code))
+                }
+                throw error
+            }
             defer { codex.close() }
-            return try await readReports(dates: dates, accountID: accountID, codex: codex, session: session)
+            return try await readReports(dates: dates, accountID: accountID, token: token,
+                                         session: session, onDiagnostic: onDiagnostic)
         }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    private static func readReports(dates: ClosedRange<String>, accountID: String, codex: CodexAPISession,
-                                    session: URLSession) async throws -> Batch {
-        try Task.checkCancellation()
-        let token = try accessToken(codex: codex, accountID: accountID)
-        let data = try await readReport(.activity, dates: dates, accountID: accountID, token: token, session: session)
-        guard let activity = try? JSONDecoder().decode(CloudActivityResponse.self, from: data) else {
-            throw FetchError.invalidResponse
-        }
-        let attribution: Data? = if activity.hasRelevantUsage(in: dates) {
-            try await readReport(.attribution, dates: dates, accountID: accountID, token: token, session: session)
-        } else {
-            nil
+    private static func readReports(dates: ClosedRange<String>, accountID: String, token: String,
+                                    session: URLSession, onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)?) async throws -> Batch {
+        let activity = try await readReport(.activity, dates: dates, accountID: accountID, token: token,
+                                            session: session, onDiagnostic: onDiagnostic) { data in
+            try JSONDecoder().decode(CloudActivityResponse.self, from: data)
         }
         let reports: [CloudUsageDay]
-        do {
-            reports = try CloudUsageDay.decodeReports(accountID: accountID, activity: activity, attribution: attribution)
-        } catch { throw FetchError.invalidResponse }
+        if activity.hasRelevantUsage(in: dates) {
+            reports = try await readReport(.attribution, dates: dates, accountID: accountID, token: token,
+                                           session: session, onDiagnostic: onDiagnostic) { data in
+                try CloudUsageDay.decodeReports(accountID: accountID, activity: activity, attribution: data)
+            }
+        } else {
+            ActivityLog.record(Report.attribution.operation, result: "skipped", reason: "no_relevant_usage")
+            do { reports = try CloudUsageDay.decodeReports(accountID: accountID, activity: activity, attribution: nil) }
+            catch {
+                ActivityLog.record("cloud_usage.decode", result: "failure", reason: "invalid_response")
+                onDiagnostic?(SynchronizationDiagnostic(operation: "cloud_usage.decode", reason: "invalid_response"))
+                throw FetchError.invalidResponse
+            }
+        }
         return Batch(days: reports.filter { dates.contains($0.date) }, through: dates.upperBound)
     }
 
@@ -87,8 +108,35 @@ public enum CloudUsageClient {
         return claims.auth?.chatgpt_account_id
     }
 
-    private static func readReport(_ report: Report, dates: ClosedRange<String>, accountID: String,
-                                   token: String, session: URLSession) async throws -> Data {
+    private static func readReport<Value>(_ report: Report, dates: ClosedRange<String>, accountID: String,
+                                          token: String, session: URLSession,
+                                          onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)?,
+                                          decode: (Data) throws -> Value) async throws -> Value {
+        let start = ProcessInfo.processInfo.systemUptime
+        var status: Int?
+        do {
+            let data = try await download(report, dates: dates, accountID: accountID, token: token,
+                                          session: session, status: &status)
+            let value: Value
+            do { value = try decode(data) } catch { throw FetchError.invalidResponse }
+            ActivityLog.record(report.operation, result: "success",
+                               durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000), code: status)
+            return value
+        } catch {
+            let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+            let reason = failureReason(error)
+            let code = (error as? URLError)?.errorCode ?? status
+            ActivityLog.record(report.operation, result: cancelled ? "cancelled" : "failure", reason: cancelled ? nil : reason,
+                               durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000), code: code)
+            if !cancelled {
+                onDiagnostic?(SynchronizationDiagnostic(operation: report.operation, reason: reason, code: code))
+            }
+            throw error
+        }
+    }
+
+    private static func download(_ report: Report, dates: ClosedRange<String>, accountID: String,
+                                 token: String, session: URLSession, status: inout Int?) async throws -> Data {
         try Task.checkCancellation()
         var endpoint = URLComponents()
         endpoint.scheme = "https"
@@ -106,6 +154,7 @@ public enum CloudUsageClient {
         if report == .attribution { request.setValue("1", forHTTPHeaderField: "x-openai-codex-usage-categories") }
         let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirects())
         guard let http = response as? HTTPURLResponse else { throw FetchError.invalidResponse }
+        status = http.statusCode
         guard http.statusCode == 200 else { throw FetchError.httpStatus(http.statusCode) }
         let maximum = 32 * 1024 * 1024
         guard response.expectedContentLength <= maximum else { throw FetchError.responseTooLarge }
@@ -120,6 +169,25 @@ public enum CloudUsageClient {
     private enum Report: String {
         case activity = "analytics/daily-workspace-usage-counts"
         case attribution = "usage/daily-token-usage-breakdown"
+
+        var operation: String {
+            switch self {
+            case .activity: "cloud_usage.daily_workspace_usage_counts"
+            case .attribution: "cloud_usage.daily_token_usage_breakdown"
+            }
+        }
+    }
+
+    private static func failureReason(_ error: any Error) -> String {
+        switch error {
+        case FetchError.missingChatGPTLogin: "missing_chatgpt_login"
+        case FetchError.unexpectedAccount: "unexpected_account"
+        case FetchError.invalidResponse: "invalid_response"
+        case FetchError.httpStatus: "http_status"
+        case FetchError.responseTooLarge: "response_too_large"
+        case is URLError: "network_error"
+        default: "operation_failed"
+        }
     }
 
     private struct AuthStatus: Decodable {

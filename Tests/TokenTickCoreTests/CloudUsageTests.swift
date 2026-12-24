@@ -173,6 +173,10 @@ struct CloudUsageTests {
               case "$line" in
                 *'"method":"initialize"'*) printf '%s\\n' '{"id":1,"result":{}}' ;;
                 *'"method":"getAuthStatus"'*)
+                  if [ -f "$CODEX_HOME/fail-auth" ]; then
+                    printf '%s\\n' '{"id":2,"error":{"code":-32001,"message":"private server response"}}'
+                    continue
+                  fi
                   printf '%s\\n' "$line" >> "$CODEX_HOME/auth-requests"
                   id=2
                   case "$line" in *'"id":3'*) id=3 ;; esac
@@ -191,12 +195,16 @@ struct CloudUsageTests {
                                                      accountID: "sample-account", dates: dates, session: session)
         #expect(batch.days.map(\.date) == ["2026-12-01"])
         #expect(StubUsageEndpoint.takeRequests(for: dates.lowerBound) == ["daily-workspace-usage-counts", "daily-token-usage-breakdown"])
+        let diagnostics = Mutex<[SynchronizationDiagnostic]>([])
+        let capture: @Sendable (SynchronizationDiagnostic) -> Void = { issue in diagnostics.withLock { $0.append(issue) } }
         do {
-            _ = try await CloudUsageClient.fetch(executable: codex, codexHome: root, accountID: "other", dates: dates, session: session)
+            _ = try await CloudUsageClient.fetch(executable: codex, codexHome: root, accountID: "other",
+                                                 dates: dates, session: session, onDiagnostic: capture)
             Issue.record("A credential for another account should be rejected before fetching usage.")
         } catch CloudUsageClient.FetchError.unexpectedAccount {
         }
         #expect(StubUsageEndpoint.takeRequests(for: dates.lowerBound).isEmpty)
+        #expect(diagnostics.withLock { $0.map(\.operation) } == ["cloud_usage.auth"])
 
         let noCloudDate = "2026-12-03"
         let noCloud = try await CloudUsageClient.fetch(executable: codex, codexHome: root, accountID: "sample-account",
@@ -221,14 +229,30 @@ struct CloudUsageTests {
                                  ("2026-12-04", ["daily-workspace-usage-counts", "daily-token-usage-breakdown"])] {
             do {
                 _ = try await CloudUsageClient.fetch(executable: codex, codexHome: root, accountID: "sample-account",
-                                                     dates: date...date, session: session)
+                                                     dates: date...date, session: session, onDiagnostic: capture)
                 Issue.record("A 401 should end the sync without retries.")
             } catch CloudUsageClient.FetchError.httpStatus(401) {
             }
             #expect(StubUsageEndpoint.takeRequests(for: date) == expected)
         }
+        let failures = diagnostics.withLock { $0 }
+        #expect(failures.map(\.operation) == ["cloud_usage.auth", "cloud_usage.daily_workspace_usage_counts",
+                                             "cloud_usage.daily_token_usage_breakdown"])
+        #expect(failures.map(\.reason) == ["unexpected_account", "http_status", "http_status"])
+        #expect(failures.map(\.code) == [nil, 401, 401])
+        #expect(failures.allSatisfy { $0.errorMessage == nil })
         let authRequests = try String(contentsOf: root.appendingPathComponent("auth-requests"), encoding: .utf8).split(separator: "\n")
         #expect(authRequests.count == 7)
+        try Data().write(to: root.appendingPathComponent("fail-auth"))
+        await #expect(throws: CodexAPIError.self) {
+            _ = try await CloudUsageClient.fetch(executable: codex, codexHome: root, accountID: "sample-account",
+                                                 dates: dates, session: session, onDiagnostic: capture)
+        }
+        let authFailure = try #require(diagnostics.withLock { $0.last })
+        #expect(authFailure.operation == "cloud_usage.auth")
+        #expect(authFailure.reason == "rpc_error")
+        #expect(authFailure.code == -32001)
+        #expect(authFailure.errorMessage == nil)
         #expect(authRequests.allSatisfy { $0.contains(#""refreshToken":false"#) })
     }
 

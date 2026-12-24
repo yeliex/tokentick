@@ -4,6 +4,12 @@ import Foundation
 
 @main
 struct TokenTickCommand {
+    private static func reportDiagnostic(_ issue: SynchronizationDiagnostic) {
+        guard !issue.isCancellation, let method = issue.rpcMethod else { return }
+        let elapsed = issue.durationMilliseconds.map { " (\($0) ms)" } ?? ""
+        FileHandle.standardError.write(Data("\(issue.operation): \(method) \(issue.reason)\(elapsed)\n".utf8))
+    }
+
     static func main() async {
         do {
             let options = try Options(arguments: Array(CommandLine.arguments.dropFirst()))
@@ -26,7 +32,7 @@ struct TokenTickCommand {
             case "sync":
                 let store = try UsageStore(databaseURL: options.database)
                 let report = try await UsageSynchronizer(store: store).synchronize(scope: options.scope,
-                    codexHome: options.codexHome, codexExecutable: options.codexExecutable)
+                    codexHome: options.codexHome, codexExecutable: options.codexExecutable, onDiagnostic: reportDiagnostic)
                 try printJSON(report)
                 if !report.issues.isEmpty { exit(1) }
             case "usage":
@@ -58,12 +64,12 @@ struct TokenTickCommand {
                 try printJSON(UsageStore(databaseURL: options.database).repriceUsage())
             case "sync-api":
                 let store = try UsageStore(databaseURL: options.database)
-                let report = try await CodexAPIClient.synchronize(store: store, executable: options.codexExecutable, codexHome: options.codexHome)
+                let report = try await CodexAPIClient.synchronize(store: store, executable: options.codexExecutable, codexHome: options.codexHome, onDiagnostic: reportDiagnostic)
                 try printJSON(report)
                 if !report.accountAvailable { exit(1) }
             case "current-limits":
                 let store = try UsageStore(databaseURL: options.database)
-                let report = try await CodexAPIClient.synchronize(store: store, executable: options.codexExecutable, codexHome: options.codexHome)
+                let report = try await CodexAPIClient.synchronize(store: store, executable: options.codexExecutable, codexHome: options.codexHome, onDiagnostic: reportDiagnostic)
                 try printJSON(report.currentLimits)
             case "limits":
                 try printJSON(UsageStore(databaseURL: options.database).weeklyLimitHistory(LimitQuery(

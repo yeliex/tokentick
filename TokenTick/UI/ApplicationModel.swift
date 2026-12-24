@@ -282,6 +282,8 @@ final class ApplicationModel {
         do {
             let environment = ProcessInfo.processInfo.environment
             let database = environment["TOKENTICK_DATABASE"].map { URL(fileURLWithPath: $0) } ?? UsageStore.defaultDatabaseURL
+            ActivityLog.start(directory: database.deletingLastPathComponent())
+            ActivityLog.record("app.launch", result: "started", reason: ApplicationInfo.version)
             #if DEBUG
             let importPreview = environment["TOKENTICK_CLOUD_PREVIEW"] == "1"
             let restorePreviewCycle = (importPreview || environment["TOKENTICK_AUTOSYNC"] == "0")
@@ -345,7 +347,9 @@ final class ApplicationModel {
         cloudMonitor = Task { [weak self] in
             while !Task.isCancelled {
                 guard self != nil else { return }
-                await self?.refreshCloudUsage(accountID: accountID)
+                await ActivityLog.$batch.withValue(UUID().uuidString) {
+                    await self?.refreshCloudUsage(accountID: accountID)
+                }
                 let next = CloudUsageSchedule.nextCheck(after: .now)
                 do { try await Task.sleep(for: .seconds(next.timeIntervalSinceNow)) } catch { return }
             }
@@ -354,26 +358,45 @@ final class ApplicationModel {
 
     private func refreshCloudUsage(accountID: String) async {
         let now = Date()
-        guard cloudUsageEnabled, let store, accountID == limitSession.confirmedAccountID,
-              cloudSchedule.beginIfDue(accountID: accountID, now: now) else { return }
+        let operation = "cloud_usage.refresh"
+        guard cloudUsageEnabled, let store, accountID == limitSession.confirmedAccountID else {
+            ActivityLog.record(operation, result: "skipped", reason: "inactive")
+            return
+        }
+        guard cloudSchedule.beginIfDue(accountID: accountID, now: now) else {
+            ActivityLog.record(operation, result: "skipped", reason: "not_due")
+            return
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        ActivityLog.record(operation, result: "started")
+        var stage = "cloud_usage.position"
         do {
             let previous = try store.cloudUsageSyncPosition(accountID: accountID)
             let home = LocalUsageScanner.defaultCodexHome
+            stage = "cloud_usage.fetch"
             let batch = try await CloudUsageClient.fetch(codexHome: home,
-                accountID: accountID, dates: CloudUsageClient.requestRange(now: now, previous: previous))
+                accountID: accountID, dates: CloudUsageClient.requestRange(now: now, previous: previous),
+                onDiagnostic: { AppTelemetry.capture($0) })
             try Task.checkCancellation()
+            stage = "cloud_usage.save"
             let write = Task.detached(priority: .utility) {
                 try store.saveCloudUsage(accountID: accountID, days: batch.days, fetchedAt: now, through: batch.through)
             }
             let changed = try await withTaskCancellationHandler { try await write.value } onCancel: { write.cancel() }
             if changed { cloudRevision += 1 }
-        } catch is CancellationError {
+            ActivityLog.record(operation, result: "success", durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000))
         } catch {
-            if !Task.isCancelled { AppTelemetry.capture(error, operation: "cloud_usage.refresh") }
+            let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+            ActivityLog.record(operation, result: cancelled ? "cancelled" : "failure", reason: stage,
+                               durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000))
+            // Fetch failures already carry the endpoint and status from the client.
+            if !cancelled && stage != "cloud_usage.fetch" {
+                AppTelemetry.captureIssue(operation: stage, reason: "database_error", code: (error as NSError).code)
+            }
         }
     }
 
-    func synchronize(_ scope: SynchronizationScope = .all, localDirectories: [String]? = nil) {
+    func synchronize(_ scope: SynchronizationScope = .all, trigger: String = "manual", localDirectories: [String]? = nil) {
         guard !isSyncing, !isDeletingDeviceData, let store else { return }
         if scope == .all { devices.refreshAll() }
         checkLoginEnvironment()
@@ -390,7 +413,7 @@ final class ApplicationModel {
                 automatic?.finished(localScanSucceeded: localScanSucceeded)
             }
             do {
-                lastSync = try await UsageSynchronizer(store: store).synchronize(scope: scope, codexHome: home, localDirectories: localDirectories, onProgress: { [weak self] progress in
+                lastSync = try await UsageSynchronizer(store: store).synchronize(scope: scope, trigger: trigger, codexHome: home, localDirectories: localDirectories, onProgress: { [weak self] progress in
                     Task { @MainActor in self?.progress = progress }
                 }, onCurrentLimits: { [weak self] snapshot, email in
                     guard let self else { return }
@@ -422,7 +445,7 @@ final class ApplicationModel {
         }
     }
 
-    func refreshExpiredLimits() async {
+    func refreshExpiredLimits(trigger: String) async {
         checkLoginEnvironment()
         // Startup already requests fresh limits when automatic sync is enabled.
         guard automatic != nil || ProcessInfo.processInfo.environment["TOKENTICK_AUTOSYNC"] == "0" else { return }
@@ -434,7 +457,7 @@ final class ApplicationModel {
         checkLoginEnvironment()
         guard let snapshot = currentLimits,
               Date().timeIntervalSince1970 - snapshot.observedAt > 900 else { return }
-        synchronize(.api)
+        synchronize(.api, trigger: trigger)
     }
 
     func cancelSync() { automatic?.cancelled(); syncTask?.cancel() }

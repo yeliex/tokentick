@@ -197,7 +197,13 @@ struct SynchronizationTests {
         try writeLog(root: root, malformed: false)
         try writeLog(root: root, malformed: false, id: "00000000-0000-0000-0000-000000000008")
 
-        let first = try await synchronizer.synchronize(scope: .local, codexHome: root, codexExecutable: executable)
+        let warnings = Mutex<[SynchronizationDiagnostic]>([])
+        let first = try await synchronizer.synchronize(scope: .local, codexHome: root, codexExecutable: executable,
+            onDiagnostic: { diagnostic in warnings.withLock { $0.append(diagnostic) } })
+        let fallback = warnings.withLock { $0.filter { $0.operation == "sync.account_fallback" } }
+        #expect(fallback.count == 1)
+        #expect(fallback.first?.warning == true)
+        #expect(fallback.first?.errorMessage == nil)
         #expect(first.scan?.insertedRequests == 2)
         #expect(try store.usageRecords().rows.map(\.accountID) == [nil, nil])
         let rpc = root.appendingPathComponent("rpc")

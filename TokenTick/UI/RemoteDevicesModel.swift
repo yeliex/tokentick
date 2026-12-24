@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import Network
 import TokenTickCore
+import TokenTickTelemetry
 
 @MainActor @Observable
 final class RemoteDevicesModel {
@@ -162,8 +163,11 @@ final class RemoteDevicesModel {
         status.busy = true; status.testing = false; status.error = nil; status.progress = nil
         status.connectionTest = nil; status.connectionTestError = nil
         statuses[device.id] = status
-        tasks[device.id] = Task { [weak self] in
+        let collect = { @MainActor @Sendable [weak self] in
             guard let self else { return }
+            let operation = "device.\(device.connection.kind).sync"
+            let start = ProcessInfo.processInfo.systemUptime
+            ActivityLog.record(operation, result: "started", reason: refreshMetadata ? "full" : "incremental")
             defer {
                 self.tasks[device.id] = nil
                 self.generations[device.id] = nil
@@ -176,7 +180,10 @@ final class RemoteDevicesModel {
                     }
                 })
                 try Task.checkCancellation()
-                guard self.generations[device.id] == generation else { return }
+                guard self.generations[device.id] == generation else {
+                    ActivityLog.record(operation, result: "superseded")
+                    return
+                }
                 if result.metadataRefreshed { self.metadataRefreshedAt[device.id] = result.finishedAt }
                 var finished = Status()
                 finished.result = result
@@ -184,22 +191,54 @@ final class RemoteDevicesModel {
                 self.statuses[device.id] = finished
                 await self.refreshCollectionDates()
                 var schedule = self.schedules[device.id] ?? RemoteSyncSchedule()
-                if let report = result.scan { schedule.received(report, at: Date()) }
+                let now = Date()
+                if let report = result.scan {
+                    schedule.received(report, at: now)
+                    for (reason, count) in report.diagnosticCounts {
+                        ActivityLog.record(operation, result: "issue", reason: reason, count: count)
+                        if !Task.isCancelled, schedule.failures <= 1 {
+                            AppTelemetry.captureIssue(operation: operation, reason: reason, count: count, warning: true)
+                        }
+                    }
+                    let outcome = report.issueCount > 0 ? "partial" : (result.dataChanged ? "changed" : "unchanged")
+                    ActivityLog.record(operation, result: outcome, durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000),
+                                       count: report.scannedFiles)
+                    if schedule.failures > 0 { self.recordBackoff(schedule, at: now) }
+                }
                 self.schedules[device.id] = schedule
                 if result.dataChanged || previous.result == nil { await self.onChange?() }
             } catch is CancellationError {
+                ActivityLog.record(operation, result: "cancelled")
                 if self.generations[device.id] == generation { self.statuses[device.id] = previous }
             }
             catch {
-                guard self.generations[device.id] == generation else { return }
+                guard self.generations[device.id] == generation else {
+                    ActivityLog.record(operation, result: "superseded")
+                    return
+                }
                 var failed = previous
                 failed.busy = false; failed.error = error.localizedDescription
                 self.statuses[device.id] = failed
                 var schedule = self.schedules[device.id] ?? RemoteSyncSchedule()
-                schedule.failed(at: Date())
+                let now = Date()
+                schedule.failed(at: now)
                 self.schedules[device.id] = schedule
+                let reason = Task.isCancelled ? "cancelled" : DeviceSyncService.failureReason(error)
+                ActivityLog.record(operation, result: reason == "cancelled" ? "cancelled" : "failure", reason: reason,
+                                   durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000))
+                self.recordBackoff(schedule, at: now)
+                // Keep expected offline retries local, even when the next retry is outside Sentry's rate limit.
+                if schedule.failures == 1, !["cancelled", "timeout", "inaccessible", "io"].contains(reason) {
+                    AppTelemetry.captureIssue(operation: operation, reason: reason, warning: true)
+                }
             }
         }
+        tasks[device.id] = ActivityLog.$batch.withValue(generation.uuidString) { Task(operation: collect) }
+    }
+
+    private func recordBackoff(_ schedule: RemoteSyncSchedule, at now: Date) {
+        ActivityLog.record("device.backoff", result: "scheduled",
+                           durationMS: Int(schedule.nextCheck.timeIntervalSince(now) * 1_000), count: schedule.failures)
     }
 
     func testDraft(_ device: RemoteDevice) async throws -> DeviceConnectionTestResult {

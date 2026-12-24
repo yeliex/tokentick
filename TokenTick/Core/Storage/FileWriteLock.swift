@@ -24,6 +24,7 @@ struct FileWriteLock {
     }
 
     func withLock<T>(nonBlocking: Bool = false, _ operation: () throws -> T) throws -> T {
+        let started = ProcessInfo.processInfo.systemUptime
         let descriptor = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(descriptor) }
@@ -37,6 +38,8 @@ struct FileWriteLock {
             Thread.sleep(forTimeInterval: 0.05)
         }
         defer { flock(descriptor, LOCK_UN) }
+        let wait = Int((ProcessInfo.processInfo.systemUptime - started) * 1_000)
+        if wait >= 1_000 { ActivityLog.record("database.write_lock", result: "acquired", durationMS: wait) }
         try Task.checkCancellation()
         return try operation()
     }

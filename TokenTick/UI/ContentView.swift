@@ -128,7 +128,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in app.storage.cancel() }
         .onChange(of: app.requestedPage) { consumePageRequest() }
         .task(id: scenePhase) {
-            if scenePhase == .active { await app.refreshExpiredLimits() }
+            if scenePhase == .active { await app.refreshExpiredLimits(trigger: "window_expired") }
         }
     }
     private func consumePageRequest() {

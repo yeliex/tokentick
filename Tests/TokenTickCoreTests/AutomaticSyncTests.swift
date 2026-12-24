@@ -6,6 +6,15 @@ import Testing
 @testable import TokenTickCore
 
 struct AutomaticSyncTests {
+    @Test func diagnosticsKeepTheCauseOfARefresh() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var schedule = AutomaticSyncSchedule(now: start)
+        #expect(schedule.takeDueSync(now: start)?.trigger == "startup")
+        schedule.loginChanged(now: start.addingTimeInterval(1))
+        #expect(schedule.takeDueSync(now: start.addingTimeInterval(1))?.trigger == "login")
+        #expect(schedule.takeDueSync(now: start.addingTimeInterval(1801))?.trigger == "idle")
+    }
+
     @Test func eventsSelectChangedDirectoriesAndKeepMetadataSeparate() throws {
         let root = "/fixture"
         let file = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemModified)

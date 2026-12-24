@@ -143,8 +143,8 @@ final class AutomaticSyncController {
 
     private func synchronizeIfDue() -> Bool {
         guard !suspended, let app, !app.isSyncing, !app.isDeletingDeviceData,
-              let scope = schedule.takeDueScope() else { return false }
-        app.synchronize(scope, localDirectories: pending.directories.map { $0.sorted() })
+              let due = schedule.takeDueSync() else { return false }
+        app.synchronize(due.scope, trigger: due.trigger, localDirectories: pending.directories.map { $0.sorted() })
         return true
     }
 

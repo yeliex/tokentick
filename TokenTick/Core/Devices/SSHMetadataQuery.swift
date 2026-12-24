@@ -60,7 +60,7 @@ struct SSHMetadataQuery: Sendable {
         for executable in executables {
             try Task.checkCancellation()
             let ssh = try launcher(executable)
-            do { return try CodexAPISession(process: ssh, timeout: timeout) }
+            do { return try CodexAPISession(process: ssh, timeout: timeout, remote: true) }
             catch CodexAPIError.timeout {
                 throw DeviceCommand.Failure.timeout
             } catch {

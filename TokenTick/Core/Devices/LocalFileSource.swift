@@ -13,7 +13,7 @@ final class LocalFileSource: DeviceFileSource, DeviceTraceSource, DeviceAccountS
     func account() async throws -> DeviceAccount {
         let root = root
         let executable = codexExecutable
-        let task = Task.detached(priority: .utility) { try DeviceAccount.read(root: root, executable: executable) }
+        let task = ActivityLog.detached(priority: .utility) { try DeviceAccount.read(root: root, executable: executable) }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     func probe() -> String { root.path }

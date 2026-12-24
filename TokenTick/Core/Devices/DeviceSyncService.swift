@@ -36,6 +36,21 @@ public struct DeviceSyncService: Sendable {
         self.sshConfiguration = sshConfiguration
     }
 
+    /// Only fixed classifications may leave the source. SSH errors can include addresses or remote output.
+    public static func failureReason(_ error: any Error) -> String {
+        if let source = error as? DeviceSourceFailure { return source.rawValue }
+        if let command = error as? DeviceCommand.Failure {
+            switch command {
+            case .timeout: return "timeout"
+            case .outputLimit: return "output_limit"
+            case .io: return "io"
+            }
+        }
+        if error is DeviceConfigurationError { return "configuration" }
+        let diagnostic = SynchronizationDiagnostic(error: error, operation: "device.sync")
+        return diagnostic.isCancellation ? "cancelled" : diagnostic.reason
+    }
+
     public func validateDirectory(_ device: RemoteDevice) async throws {
         guard case .directory(let path, let bookmark) = device.connection else { return }
         let url: URL
@@ -136,7 +151,21 @@ public struct DeviceSyncService: Sendable {
         let root = try await source.probe()
         let resolveAccount: (@Sendable () async throws -> DeviceAccount)?
         if let accountSource = source as? any DeviceAccountSource {
-            resolveAccount = { try await accountSource.account() }
+            resolveAccount = {
+                let operation = device.id == "local" ? "sync.account_fallback" : "device.\(device.connection.kind).account_fallback"
+                let start = ProcessInfo.processInfo.systemUptime
+                do {
+                    let account = try await accountSource.account()
+                    ActivityLog.record(operation, result: account.id == nil ? "missing_account" : "success",
+                                       durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000))
+                    return account
+                } catch {
+                    let reason = Task.isCancelled ? "cancelled" : Self.failureReason(error)
+                    ActivityLog.record(operation, result: reason == "cancelled" ? "cancelled" : "failure", reason: reason,
+                                       durationMS: Int((ProcessInfo.processInfo.systemUptime - start) * 1_000))
+                    throw error
+                }
+            }
         } else {
             resolveAccount = nil
         }

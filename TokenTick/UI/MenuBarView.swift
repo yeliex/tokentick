@@ -54,7 +54,7 @@ struct MenuBarView: View {
             }.frame(width: 0, height: 0).accessibilityHidden(true)
         }
         .task(id: isPresented) {
-            if isPresented { await app.refreshExpiredLimits() }
+            if isPresented { await app.refreshExpiredLimits(trigger: "menu_expired") }
         }
     }
 

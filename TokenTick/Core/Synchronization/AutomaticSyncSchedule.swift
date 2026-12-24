@@ -28,11 +28,16 @@ public struct AutomaticSyncSchedule: Sendable {
     private func remoteCheck(now: Date) -> Date {
         guard let lastRemoteStart else { return max(quietUntil, startup) }
         let idleDeadline = lastRemoteStart.addingTimeInterval(1800)
-        guard let lastRolloutActivity, (0...300).contains(now.timeIntervalSince(lastRolloutActivity)) else {
+        guard hasRecentActivity(now) else {
             return max(quietUntil, idleDeadline)
         }
         let activeDeadline = max(lastRemoteStart.addingTimeInterval(300), limitLogDeferral ?? .distantPast)
         return max(quietUntil, min(activeDeadline, idleDeadline))
+    }
+
+    private func hasRecentActivity(_ now: Date) -> Bool {
+        guard let lastRolloutActivity else { return false }
+        return (0...300).contains(now.timeIntervalSince(lastRolloutActivity))
     }
 
     private var nextReset: Date {
@@ -77,18 +82,29 @@ public struct AutomaticSyncSchedule: Sendable {
     }
 
     public mutating func takeDueScope(now: Date = Date()) -> SynchronizationScope? {
+        takeDueSync(now: now)?.scope
+    }
+
+    public mutating func takeDueSync(now: Date = Date()) -> (scope: SynchronizationScope, trigger: String)? {
         let scope: SynchronizationScope
+        let trigger: String
         if now >= remoteCheck(now: now) {
             scope = now >= localDue ? .all : .remote
+            if lastRemoteStart == nil { trigger = "startup" }
+            else { trigger = hasRecentActivity(now) ? "active" : "idle" }
         } else if now >= limitCheck {
             scope = .api
+            if let loginRefreshDue, now >= loginRefreshDue { trigger = "login" }
+            else if now >= nextReset { trigger = "reset" }
+            else { trigger = "reset_retry" }
         } else if now >= localDue {
             scope = .local
+            trigger = menuRefreshRequested ? "menu" : "files"
         } else {
             return nil
         }
         started(scope, now: now)
-        return scope
+        return (scope, trigger)
     }
 
     public mutating func started(_ scope: SynchronizationScope, now: Date = Date()) {
@@ -134,7 +150,13 @@ public struct AutomaticSyncSchedule: Sendable {
     public mutating func acceptedLog(observedAt: Date, now: Date = Date()) {
         guard observedAt <= now, now.timeIntervalSince(observedAt) <= 300,
               limitResets.allSatisfy({ $0 > now }) else { return }
+        let previous = remoteCheck(now: now)
         limitLogDeferral = max(limitLogDeferral ?? .distantPast, observedAt.addingTimeInterval(300))
+        let due = remoteCheck(now: now)
+        if due > previous {
+            ActivityLog.record("schedule.limits", result: "deferred", reason: "fresh_log",
+                               durationMS: Int(due.timeIntervalSince(now) * 1000))
+        }
     }
 
     public mutating func cancelled(now: Date = Date()) {

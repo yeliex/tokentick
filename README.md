@@ -127,6 +127,8 @@ Run `tokentick --help` for filtering, pricing, and export options. `api-usage` q
 
 ## Diagnostics
 
+The app keeps local activity logs in `~/Library/Application Support/TokenTick/Logs/` for up to seven local calendar days, with a 1 MiB daily limit. Each JSON line records an operation and its outcome. Match the random batch ID to follow a refresh across tasks. Local Codex app-server calls (`rpc.*`), SSH calls (`ssh.rpc.*`), and direct cloud report requests (`cloud_usage.daily_*`) are separate. An RPC does not reveal how many HTTP requests Codex made. Exclude skipped reports when counting calls. A `log` event with result `truncated` marks an incomplete day.
+
 The macOS app sends crash reports, sanitized operational errors, and session statistics to Sentry. An anonymous installation ID measures active installations and version adoption; it is not a Codex account or a count of people. Error reports include diagnostic messages and related file locations, with credential patterns redacted. Codex conversations, credentials, usage records, and full API responses are not intentionally collected. The CLI does not initialize Sentry.
 
 ## Testing

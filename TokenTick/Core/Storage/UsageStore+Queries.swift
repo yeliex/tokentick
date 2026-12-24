@@ -8,16 +8,26 @@ extension UsageStore {
 
     /// Return paginated summaries; rebuild stale caches without loading all historical records into the caller.
     public func usageReport(_ query: UsageQuery = UsageQuery()) throws -> UsageReport {
+        let start = ProcessInfo.processInfo.systemUptime
+        var source = query.filters.isEmpty ? "unfiltered" : "filtered"
         try query.validate()
         let identifier = try query.timezone ?? statisticsTimezone()
         guard let timezone = TimeZone(identifier: identifier) else { throw UsageQueryError.invalidTimezone }
         if try query.filters.isEmpty && !pool.read({ try Self.statisticsAreCurrent($0, timezone: timezone.identifier) }) {
-            do { _ = try rebuildStatistics(timezone: timezone, onlyIfNeeded: true, nonBlocking: true) }
-            catch FileWriteLock.LockError.busy {
+            do {
+                let statistics = try rebuildStatistics(timezone: timezone, onlyIfNeeded: true, nonBlocking: true)
+                if statistics.rebuilt { source = "rebuild" }
+            } catch FileWriteLock.LockError.busy {
                 // Read committed facts while the scanner holds the process lock instead of blocking the UI for the full scan.
+                source = "busy_writer"
             }
         }
-        return try pool.read { try Self.readUsageReport(query, timezone: timezone, db: $0) }
+        let report = try pool.read { try Self.readUsageReport(query, timezone: timezone, db: $0) }
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+        if elapsed >= 1_000 || source == "rebuild" {
+            ActivityLog.record("database.usage_report", result: "success", reason: source, durationMS: elapsed)
+        }
+        return report
     }
 
     static func readUsageReport(_ query: UsageQuery, timezone: TimeZone, db: Database, dateExpression: String? = nil) throws -> UsageReport {

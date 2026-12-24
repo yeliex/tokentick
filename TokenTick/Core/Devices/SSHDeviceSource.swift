@@ -105,7 +105,7 @@ actor SSHDeviceSource: DeviceFileSource, DeviceAccountSource, DeviceTraceSource 
     func account() async throws -> DeviceAccount {
         let root = try await databaseRoot()
         let query = try await query()
-        let task = Task.detached(priority: .utility) {
+        let task = ActivityLog.detached(priority: .utility) {
             let session = try await query.accountSession(root: root)
             defer { session.close() }
             return try DeviceAccount.read(session: session)

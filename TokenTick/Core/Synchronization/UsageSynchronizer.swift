@@ -28,6 +28,7 @@ public struct UsageSynchronizer: Sendable {
     public init(store: UsageStore) { self.store = store }
 
     public func synchronize(scope: SynchronizationScope = .all,
+                            trigger: String = "cli",
                             codexHome: URL = LocalUsageScanner.defaultCodexHome,
                             codexExecutable: URL? = nil,
                             localDirectories: [String]? = nil,
@@ -35,7 +36,15 @@ public struct UsageSynchronizer: Sendable {
                             onCurrentLimits: (@Sendable (CurrentLimitSnapshot?, String?) async -> Void)? = nil,
                             onAPIFailure: (@Sendable () async -> Void)? = nil,
                             onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)? = nil) async throws -> SynchronizationReport {
-        let task = Task.detached(priority: .utility) {
+        let task = ActivityLog.detached(priority: .utility) {
+            let operation = "sync." + scope.rawValue
+            let started = ProcessInfo.processInfo.systemUptime
+            ActivityLog.record(operation, result: "started", reason: trigger)
+            var outcome = "failure"
+            defer {
+                ActivityLog.record(operation, result: Task.isCancelled ? "cancelled" : outcome,
+                                   durationMS: Int((ProcessInfo.processInfo.systemUptime - started) * 1000))
+            }
             var report = SynchronizationReport(scope: scope, startedAt: Date().timeIntervalSince1970)
             if scope == .all || scope == .api || scope == .remote {
                 onProgress?(SynchronizationProgress(stage: .api, scan: nil))
@@ -65,10 +74,22 @@ public struct UsageSynchronizer: Sendable {
                     var report = SynchronizationReport(scope: scope, startedAt: Date().timeIntervalSince1970)
                     if scope == .all || scope == .local {
                         onProgress?(SynchronizationProgress(stage: .scanning, scan: nil))
+                        let scanStart = ProcessInfo.processInfo.systemUptime
+                        defer {
+                            ActivityLog.record("sync.scan", result: Task.isCancelled ? "cancelled" : (report.scan == nil ? "failure" : "completed"),
+                                               durationMS: Int((ProcessInfo.processInfo.systemUptime - scanStart) * 1000),
+                                               count: report.scan?.scannedFiles)
+                        }
                         do {
                             report.scan = try await LocalUsageScanner(store: store).scan(codexHome: codexHome, directories: localDirectories,
                                 codexExecutable: codexExecutable) { progress in
                                 onProgress?(SynchronizationProgress(stage: .scanning, scan: progress))
+                            }
+                            if case .failure(let error) = report.scan?.accountLookup, !Task.isCancelled {
+                                let reason = DeviceSyncService.failureReason(error)
+                                if reason != "cancelled" {
+                                    onDiagnostic?(SynchronizationDiagnostic(operation: "sync.account_fallback", reason: reason, warning: true))
+                                }
                             }
                             if let count = report.scan?.issueCount, count > 0 {
                                 for (reason, count) in report.scan?.diagnosticCounts.sorted(by: { $0.key < $1.key }) ?? [] {
@@ -95,6 +116,12 @@ public struct UsageSynchronizer: Sendable {
             try Task.checkCancellation()
             if scope == .all || scope == .prices || scope == .remote {
                 onProgress?(SynchronizationProgress(stage: .prices, scan: nil))
+                let priceStart = ProcessInfo.processInfo.systemUptime
+                defer {
+                    ActivityLog.record("sync.prices", result: report.prices == nil ? "failure" : "success",
+                                       reason: report.prices?.alreadySynced == true ? "already_synced" : nil,
+                                       durationMS: Int((ProcessInfo.processInfo.systemUptime - priceStart) * 1000))
+                }
                 do {
                     let prices = try await PriceSynchronizer(store: store).synchronize()
                     report.prices = prices
@@ -110,6 +137,12 @@ public struct UsageSynchronizer: Sendable {
                 do {
                     if try store.needsRepricing() {
                         onProgress?(SynchronizationProgress(stage: .repricing, scan: nil))
+                        let repriceStart = ProcessInfo.processInfo.systemUptime
+                        defer {
+                            ActivityLog.record("sync.repricing", result: report.reprice == nil ? "failure" : "success",
+                                               durationMS: Int((ProcessInfo.processInfo.systemUptime - repriceStart) * 1000),
+                                               count: report.reprice?.examined)
+                        }
                         report.reprice = try store.repriceUsage(onlyMissing: true)
                         if let count = report.reprice?.invalidUsage, count > 0 {
                             onDiagnostic?(SynchronizationDiagnostic(operation: "sync.repricing", reason: "invalid_usage", count: count))
@@ -126,14 +159,26 @@ public struct UsageSynchronizer: Sendable {
             }
             try Task.checkCancellation()
             onProgress?(SynchronizationProgress(stage: .statistics, scan: nil))
-            do { report.statistics = try store.rebuildStatistics(onlyIfNeeded: true) }
-            catch {
+            let statisticsStart = ProcessInfo.processInfo.systemUptime
+            do {
+                let statistics = try store.rebuildStatistics(onlyIfNeeded: true)
+                report.statistics = statistics
+                if statistics.rebuilt {
+                    ActivityLog.record("sync.statistics", result: "rebuilt",
+                                       durationMS: Int((ProcessInfo.processInfo.systemUptime - statisticsStart) * 1000),
+                                       count: statistics.rows)
+                }
+            } catch {
                 try Task.checkCancellation()
+                ActivityLog.record("sync.statistics", result: "failure",
+                                   durationMS: Int((ProcessInfo.processInfo.systemUptime - statisticsStart) * 1000))
                 onDiagnostic?(SynchronizationDiagnostic(error: error, operation: "sync.statistics"))
-                report.issues.append(String(localized: "Statistics: \(error.localizedDescription)", bundle: .module)) }
+                report.issues.append(String(localized: "Statistics: \(error.localizedDescription)", bundle: .module))
+            }
             try Task.checkCancellation()
             report.finishedAt = Date().timeIntervalSince1970
             try store.saveSynchronizationReport(report)
+            outcome = report.issues.isEmpty ? "success" : "issues"
             return report
         }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
