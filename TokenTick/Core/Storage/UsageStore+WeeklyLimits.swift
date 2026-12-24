@@ -6,16 +6,46 @@ public struct WeeklyCycleUsage: Equatable, Sendable {
     public let cloud: UsageSummary?
 }
 
+public struct CurrentWeeklyCycle: Hashable, Sendable {
+    public let accountID: String
+    public let startedAt: Double
+    public let resetsAt: Int64
+    public let provisionalUntil: Double?
+    public var isProvisional: Bool { provisionalUntil != nil }
+    fileprivate let lastObservedAt: Double
+    fileprivate let lastUsedPercent: Double
+}
+
 extension UsageStore {
-    private func currentWeeklyCycle(accountID: String, resetsAt: Int64) -> WeeklyCycleCalculator.Cycle? {
+    /// The caller supplies a live API reset for this account to enable the provisional boundary.
+    public func currentWeeklyCycle(accountID: String, resetsAt: Int64, apiConfirmedReset: Int64? = nil,
+                                   now: Double = Date().timeIntervalSince1970) -> CurrentWeeklyCycle? {
         let memory = weeklyMemory.withLock { $0 }
-        return memory.resolvedCycles().first {
-            $0.window.account == accountID && abs($0.window.reset - resetsAt) <= 60 && !$0.early
+        let displayedReset = Double(resetsAt)
+        let apiReset = apiConfirmedReset.map(Double.init).flatMap { reset in
+            reset > now && abs(reset - displayedReset) <= 60 ? reset : nil
         }
+        let resolution = memory.resolvedCycles(provisional: apiReset.map { (accountID, $0, now) })
+        if let cycle = resolution.confirmed.first(where: {
+            $0.window.account == accountID && abs(Double($0.window.reset) - displayedReset) <= 60 && !$0.early
+        }) {
+            return CurrentWeeklyCycle(accountID: accountID, startedAt: cycle.start, resetsAt: resetsAt,
+                                      provisionalUntil: nil, lastObservedAt: cycle.window.last,
+                                      lastUsedPercent: cycle.window.percent)
+        }
+        guard let apiReset, let candidate = resolution.pending,
+              abs(Double(candidate.first.reset) - displayedReset) <= 60,
+              let previous = resolution.confirmed.last(where: { $0.window.account == accountID }) else { return nil }
+        // After the original deadline, the previous cycle can be archived with its natural end.
+        let expiresAt = min(previous.end, apiReset)
+        guard now < expiresAt else { return nil }
+        return CurrentWeeklyCycle(accountID: accountID, startedAt: candidate.first.last, resetsAt: resetsAt,
+                                  provisionalUntil: expiresAt, lastObservedAt: candidate.latest.last,
+                                  lastUsedPercent: candidate.latest.percent)
     }
 
     public func currentWeeklyCycleStart(accountID: String, resetsAt: Int64) -> Double? {
-        currentWeeklyCycle(accountID: accountID, resetsAt: resetsAt)?.start
+        currentWeeklyCycle(accountID: accountID, resetsAt: resetsAt)?.startedAt
     }
 
     public func currentWeeklyLimitUsage(accountID: String, resetsAt: Int64) throws -> WeeklyLimitWindow? {
@@ -25,6 +55,13 @@ extension UsageStore {
     public func currentWeeklyCycleUsage(accountID: String, resetsAt: Int64, includeCloud: Bool = true) throws -> WeeklyCycleUsage? {
         try Task.checkCancellation()
         guard let cycle = currentWeeklyCycle(accountID: accountID, resetsAt: resetsAt) else { return nil }
+        return try currentWeeklyCycleUsage(cycle, includeCloud: includeCloud)
+    }
+
+    public func currentWeeklyCycleUsage(_ cycle: CurrentWeeklyCycle, includeCloud: Bool = true) throws -> WeeklyCycleUsage {
+        try Task.checkCancellation()
+        let accountID = cycle.accountID
+        let resetsAt = cycle.resetsAt
         return try pool.read { db in
             try Task.checkCancellation()
             StatisticsSQL.prepare(db, timezone: .gmt)
@@ -41,16 +78,16 @@ extension UsageStore {
                 FROM usage u LEFT JOIN turns t ON t.turn_key=u.turn_key
                 WHERE u.source='local' AND u.account_id=?
                     AND COALESCE(t.started,u.occurred_at)>=? AND COALESCE(t.started,u.occurred_at)<?
-                """, arguments: [accountID,cycle.start,resetsAt])!
+                """, arguments: [accountID,cycle.startedAt,resetsAt])!
             try Task.checkCancellation()
             let window = WeeklyLimitWindow(id: "current:" + accountID, accountID: accountID, limitID: "codex",
-                startedAtInferred: cycle.start, scheduledResetAt: resetsAt,
-                lastObservedAt: cycle.window.last, lastUsedPercent: cycle.window.percent,
+                startedAtInferred: cycle.startedAt, scheduledResetAt: resetsAt,
+                lastObservedAt: cycle.lastObservedAt, lastUsedPercent: cycle.lastUsedPercent,
                 resetKind: "natural", endsAt: Double(resetsAt), totalTokens: row["tokens"],
                 amountNanoUSD: row["amount"], knownAmountNanoUSD: row["known"],
                 apiKnownAmountNanoUSD: row["api_known_amount"], requestCount: row["requests"])
             let cloud = includeCloud
-                ? try Self.readCloudCycleUsage(accountID: accountID, from: cycle.start, before: Double(resetsAt), db: db)
+                ? try Self.readCloudCycleUsage(accountID: accountID, from: cycle.startedAt, before: Double(resetsAt), db: db)
                 : nil
             return WeeklyCycleUsage(local: window, cloud: cloud)
         }

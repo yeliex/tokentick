@@ -98,24 +98,47 @@ final class ApplicationModel {
     private struct CycleKey: Equatable {
         let account: String
         let reset: Int64
+        let apiReset: Int64?
+        let loginGeneration: Int
         let refresh: Int
     }
-    @ObservationIgnored private var cycleStartCache: (key: CycleKey, start: Double?)?
-    private var currentCycleStart: Double? {
-        guard let account = currentLimits?.accountID, let reset = currentWeeklyWindow(for: selectedAccount)?.resetsAt,
+    @ObservationIgnored private var cycleCache: (key: CycleKey, cycle: CurrentWeeklyCycle?)?
+    @ObservationIgnored private var cycleExpiryTask: Task<Void, Never>?
+
+    func currentWeeklyCycle(for scope: UsageAccountScope) -> CurrentWeeklyCycle? {
+        guard let account = currentLimits?.accountID, let reset = currentWeeklyWindow(for: scope)?.resetsAt,
               let store else { return nil }
-        let key = CycleKey(account: account, reset: reset, refresh: refreshID)
-        if cycleStartCache?.key != key {
-            cycleStartCache = (key, store.currentWeeklyCycleStart(accountID: account, resetsAt: reset))
+        let apiReset = limitSession.confirmedWeeklyReset
+        let key = CycleKey(account: account, reset: reset, apiReset: apiReset,
+                           loginGeneration: limitSession.generation, refresh: refreshID)
+        let now = Date().timeIntervalSince1970
+        if cycleCache?.key != key {
+            let cycle = store.currentWeeklyCycle(accountID: account, resetsAt: reset, apiConfirmedReset: apiReset, now: now)
+            cycleCache = (key, cycle)
+            cycleExpiryTask?.cancel()
+            if let until = cycle?.provisionalUntil {
+                // The old deadline can pass before the next API refresh, even while Plan Usage stays open.
+                cycleExpiryTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(until - now)) }
+                    catch { return }
+                    self?.usageAsOf = Date()
+                }
+            }
         }
-        return cycleStartCache?.start
+        guard let cycle = cycleCache?.cycle else { return nil }
+        if let until = cycle.provisionalUntil, until <= max(now, usageAsOf.timeIntervalSince1970) { return nil }
+        return cycle
+    }
+
+    private var currentCycle: CurrentWeeklyCycle? {
+        currentWeeklyCycle(for: selectedAccount)
     }
     var weekRange: WeekRange {
-        preferredWeekRange == .cycle && currentCycleStart == nil ? .lastSevenDays : preferredWeekRange
+        preferredWeekRange == .cycle && currentCycle == nil ? .lastSevenDays : preferredWeekRange
     }
     func advanceWeekRange() {
         switch weekRange {
-        case .lastSevenDays: preferredWeekRange = currentCycleStart == nil ? .thisWeek : .cycle
+        case .lastSevenDays: preferredWeekRange = currentCycle == nil ? .thisWeek : .cycle
         case .cycle: preferredWeekRange = .thisWeek
         case .thisWeek: preferredWeekRange = .lastSevenDays
         }
@@ -134,11 +157,10 @@ final class ApplicationModel {
             calendar.timeZone = TimeZone(identifier: timezone) ?? .current
             query.filters.occurredFrom = calendar.dateInterval(of: .weekOfYear, for: usageAsOf)!.start.timeIntervalSince1970
         case .cycle:
-            if let account = currentLimits?.accountID, let start = currentCycleStart,
-               let reset = currentWeeklyWindow(for: selectedAccount)?.resetsAt {
-                query.account = .account(account)
-                query.filters.occurredFrom = start
-                query.filters.occurredBefore = Double(reset)
+            if let cycle = currentCycle {
+                query.account = .account(cycle.accountID)
+                query.filters.occurredFrom = cycle.startedAt
+                query.filters.occurredBefore = Double(cycle.resetsAt)
                 query.filters.usesCycleTurnDates = true
             }
         }

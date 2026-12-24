@@ -5,6 +5,7 @@ public struct CurrentLimitSession: Sendable {
     public private(set) var generation = 0
     public private(set) var snapshot: CurrentLimitSnapshot?
     public private(set) var accountEmail: String?
+    public private(set) var confirmedWeeklyReset: Int64?
     private var apiObservedAt: Double?
     public var confirmedAccountID: String? { apiObservedAt == nil ? nil : snapshot?.accountID }
     public private(set) var forecasts = LimitForecastHistory()
@@ -15,6 +16,7 @@ public struct CurrentLimitSession: Sendable {
         generation += 1
         snapshot = nil
         accountEmail = nil
+        confirmedWeeklyReset = nil
         apiObservedAt = nil
         forecasts.confirmAccount(nil)
     }
@@ -44,6 +46,7 @@ public struct CurrentLimitSession: Sendable {
               value.observedAt.isFinite, value.observedAt <= now, now - value.observedAt <= 900 else {
             snapshot = nil
             accountEmail = nil
+            confirmedWeeklyReset = nil
             apiObservedAt = nil
             forecasts.confirmAccount(nil)
             return false
@@ -54,6 +57,10 @@ public struct CurrentLimitSession: Sendable {
         forecasts.confirmAccount(account)
         snapshot = value
         apiObservedAt = value.observedAt
+        // Log updates may move the display deadline slightly. Keep the API deadline for cycle matching.
+        confirmedWeeklyReset = value.windows.first {
+            $0.limitID == "codex" && $0.durationMinutes == 10_080 && $0.resetsAt != nil
+        }?.resetsAt
         forecasts.record(value, now: now)
         return true
     }

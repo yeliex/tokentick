@@ -72,7 +72,13 @@ struct WeeklyCycleCalculator: Sendable {
         var early = false
     }
 
-    func resolvedCycles() -> [Cycle] {
+    struct PendingCycle {
+        let first: Window
+        let latest: Window
+    }
+
+    func resolvedCycles(provisional: (account: String, reset: Double, now: Double)? = nil)
+        -> (confirmed: [Cycle], pending: PendingCycle?) {
         var cycles: [Cycle] = []
         var readings: [Window] = []
         for window in windows {
@@ -159,11 +165,18 @@ struct WeeklyCycleCalculator: Sendable {
             }
             cycles.append(Cycle(window: reading, start: reading.last, end: Double(reading.reset)))
         }
-        return cycles
+        guard let provisional, let candidate = pending["account:" + provisional.account],
+              candidate.last <= provisional.now, abs(Double(candidate.reset) - provisional.reset) <= 60,
+              let group = group(for: candidate), group.allSatisfy({ $0.percent == 0 }) else { return (cycles, nil) }
+        // Match the log directly to the API deadline, even when both match the group's anchor.
+        let matching = group.filter { $0.last <= provisional.now && abs(Double($0.reset) - provisional.reset) <= 60 }
+        guard matching.contains(where: { $0.last >= candidate.last && $0.file?.isEmpty == false }),
+              let latest = matching.last else { return (cycles, nil) }
+        return (cycles, PendingCycle(first: candidate, latest: latest))
     }
 
     func saveCompleted(db: Database, now: Double) throws -> Int {
-        let cycles = resolvedCycles()
+        let cycles = resolvedCycles().confirmed
         var changed = 0
         var kept: Set<String> = []
         for cycle in cycles where cycle.window.positive && cycle.end <= now {

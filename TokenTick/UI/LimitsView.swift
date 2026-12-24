@@ -58,22 +58,24 @@ struct LimitsView: View {
     private var currentSelection: String? {
         currentWindow.flatMap { _ in app.currentLimits?.accountID.map { "current:" + $0 } }
     }
+    private var currentCycle: CurrentWeeklyCycle? {
+        app.currentWeeklyCycle(for: state.account)
+    }
     private struct CurrentRequest: Hashable {
-        let account: String?
-        let reset: Int64?
+        let cycle: CurrentWeeklyCycle?
         let refresh: Int
         let usageRefresh: Int
         let cloudRevision: Int?
         let retry: Int
     }
     private var currentRequest: CurrentRequest {
-        CurrentRequest(account: currentWindow == nil ? nil : app.currentLimits?.accountID,
-                       reset: currentWindow?.resetsAt, refresh: app.refreshID,
+        CurrentRequest(cycle: currentCycle, refresh: app.refreshID,
                        usageRefresh: app.usageRefreshID, cloudRevision: app.cloudUsageRevision, retry: state.retry)
     }
     private var currentUsage: WeeklyCycleUsage? {
-        guard let usage = state.currentUsage, usage.local.id == currentSelection,
-              usage.local.scheduledResetAt == currentWindow?.resetsAt else { return nil }
+        guard let cycle = currentCycle, let usage = state.currentUsage,
+              usage.local.accountID == cycle.accountID, usage.local.startedAtInferred == cycle.startedAt,
+              usage.local.scheduledResetAt == cycle.resetsAt else { return nil }
         return usage
     }
     private struct HistoryCloudRequest: Hashable {
@@ -209,6 +211,11 @@ struct LimitsView: View {
                             WeeklyCycleDetail(window: currentUsage?.local, current: window,
                                               cloud: app.cloudUsageEnabled ? currentUsage?.cloud : nil, timezone: timezone)
                                 .padding(.vertical, 8)
+                            if currentCycle?.isProvisional == true {
+                                Text(String(localized: "Previous cycle awaiting confirmation"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             if state.currentUsageLoading && currentUsage == nil { ProgressView() }
                             if let error = state.currentUsageError {
                                 Text(error).font(.caption).foregroundStyle(.secondary)
@@ -252,7 +259,7 @@ struct LimitsView: View {
         .task(id: currentRequest) {
             let current = currentRequest
             let includeCloud = current.cloudRevision != nil
-            guard let store = app.store, let account = current.account, let reset = current.reset else {
+            guard let store = app.store, let cycle = current.cycle else {
                 state.currentUsage = nil
                 state.currentUsageError = nil
                 state.currentUsageLoading = false
@@ -262,7 +269,7 @@ struct LimitsView: View {
             state.currentUsageError = nil
             do {
                 let worker = Task.detached(priority: .userInitiated) {
-                    try store.currentWeeklyCycleUsage(accountID: account, resetsAt: reset, includeCloud: includeCloud)
+                    try store.currentWeeklyCycleUsage(cycle, includeCloud: includeCloud)
                 }
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, current == currentRequest else { return }

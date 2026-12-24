@@ -4,10 +4,13 @@ import Testing
 @testable import TokenTickCore
 
 struct LimitQueryTests {
-    private func snapshot(_ time: Double, reset: Int64, percent: Double, account: String? = "a", start: Double? = nil) -> CurrentLimitSnapshot {
-        CurrentLimitSnapshot(accountID: account, observedAt: time, source: "local", scopeKey: account.map { "account:" + $0 } ?? "unknown",
+    private func snapshot(_ time: Double, reset: Int64, percent: Double, account: String? = "a", start: Double? = nil,
+                          file: String? = nil) -> CurrentLimitSnapshot {
+        var result = CurrentLimitSnapshot(accountID: account, observedAt: time, source: "local", scopeKey: account.map { "account:" + $0 } ?? "unknown",
             windows: [.init(limitID: "codex", kind: "secondary", usedPercent: percent, durationMinutes: 10080, resetsAt: reset)], sourceJSON: "{}",
             turnStartedAt: start ?? time)
+        result.fileName = file
+        return result
     }
 
     @Test func deadlinesAndFirstObservationsAllowIdleGaps() throws {
@@ -386,6 +389,84 @@ struct LimitQueryTests {
         #expect(try store.currentWeeklyLimitUsage(accountID: "a", resetsAt: 1000) == nil)
         #expect(try store.currentWeeklyLimitUsage(accountID: "a", resetsAt: 2061) == nil)
         #expect(try store.weeklyLimitHistory().rows.isEmpty)
+    }
+
+    @Test func liveResetAndZeroUsageLogAllowAProvisionalCycleUntilConfirmation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        try store.observeWeeklyLimits([snapshot(100, reset: 1000, percent: 80),
+                                       snapshot(300, reset: 2000, percent: 0)])
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 310) == nil)
+
+        try store.observeWeeklyLimits([snapshot(320, reset: 2005, percent: 0, file: "new.jsonl")])
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 250) == nil)
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 310) == nil)
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, now: 350) == nil)
+        #expect(store.currentWeeklyCycle(accountID: "b", resetsAt: 2000, apiConfirmedReset: 2000, now: 350) == nil)
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2010, apiConfirmedReset: 2061, now: 350) == nil)
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 1000) == nil)
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 2000) == nil)
+
+        let provisional = try #require(store.currentWeeklyCycle(accountID: "a", resetsAt: 2010, apiConfirmedReset: 2000, now: 350))
+        #expect(provisional.isProvisional && provisional.provisionalUntil == 1000)
+        #expect(provisional.startedAt == 300 && provisional.resetsAt == 2010)
+        try store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO usage(source_line,rollout_id,account_id,source,occurred_at,total_tokens) VALUES
+                    (1,'a','a','local',299,11),
+                    (2,'a','a','local',300,20),
+                    (3,'a','a','local',2010,30),
+                    (4,'b','b','local',350,40)
+                """)
+        }
+        let usage = try store.currentWeeklyCycleUsage(provisional, includeCloud: false).local
+        #expect(usage.totalTokens == 20 && usage.requestCount == 1)
+        #expect(usage.lastObservedAt == 320 && usage.lastUsedPercent == 0)
+        try store.saveCompletedWeeklyCycles(now: Date(timeIntervalSince1970: 350))
+        #expect(try store.weeklyLimitHistory().rows.isEmpty)
+
+        try store.observeWeeklyLimits([snapshot(400, reset: 2000, percent: 1, file: "new.jsonl")])
+        let confirmed = try #require(store.currentWeeklyCycle(accountID: "a", resetsAt: 2010, now: 400))
+        #expect(!confirmed.isProvisional && confirmed.startedAt == provisional.startedAt)
+        try store.saveCompletedWeeklyCycles(now: Date(timeIntervalSince1970: 400))
+        let previous = try #require(try store.weeklyLimitHistory().rows.first)
+        #expect(previous.endsAt == provisional.startedAt && previous.resetKind == "early")
+        #expect(previous.totalTokens == 11)
+    }
+
+    @Test func provisionalLogMustMatchTheLatestAPIDeadlineDirectly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        try store.observeWeeklyLimits([snapshot(100, reset: 1000, percent: 80),
+                                       snapshot(300, reset: 2000, percent: 0),
+                                       snapshot(320, reset: 2060, percent: 0, file: "new.jsonl")])
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 350)?.isProvisional == true)
+        try store.observeWeeklyLimits([snapshot(360, reset: 1940, percent: 0)])
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 1940, apiConfirmedReset: 1940, now: 360) == nil)
+    }
+
+    @Test func continuedOldWindowDisprovesTheProvisionalCycleAndKeepsTheNaturalReset() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        try store.observeWeeklyLimits([snapshot(100, reset: 1000, percent: 80),
+                                       snapshot(300, reset: 2000, percent: 0, file: "candidate.jsonl"),
+                                       snapshot(320, reset: 2000, percent: 0, file: "candidate.jsonl")])
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 340)?.isProvisional == true)
+
+        try store.observeWeeklyLimits([snapshot(360, reset: 1000, percent: 90, file: "old.jsonl")])
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 360) == nil)
+        try store.observeWeeklyLimits([snapshot(350, reset: 2000, percent: 1, file: "candidate.jsonl")])
+        #expect(store.currentWeeklyCycle(accountID: "a", resetsAt: 2000, apiConfirmedReset: 2000, now: 360) == nil)
+
+        try store.observeWeeklyLimits([snapshot(1050, reset: 3000, percent: 0)])
+        let current = try #require(store.currentWeeklyCycle(accountID: "a", resetsAt: 3000, now: 1050))
+        #expect(!current.isProvisional && current.startedAt == 1050)
+        try store.saveCompletedWeeklyCycles(now: Date(timeIntervalSince1970: 1050))
+        let previous = try #require(try store.weeklyLimitHistory().rows.first)
+        #expect(previous.endsAt == 1000 && previous.resetKind == "natural" && previous.lastUsedPercent == 90)
     }
 
     @Test func currentCycleUsesRestoredEvidenceAndLeavesUnknownPricesUnknown() throws {

@@ -148,6 +148,29 @@ struct CurrentLimitSessionTests {
     }
 
 
+    @Test func weeklyResetConfirmationComesFromAPIInThisLoginSession() {
+        var session = CurrentLimitSession()
+        let api = CurrentLimitSnapshot(accountID: "a", observedAt: 1000, source: "api", scopeKey: "account:a",
+            windows: [.init(limitID: "codex", kind: "secondary", usedPercent: 0,
+                            durationMinutes: 10_080, resetsAt: 600_000)], sourceJSON: "{}")
+        let restored = session.restoreCached(api, now: 1000)
+        #expect(restored && session.confirmedWeeklyReset == nil)
+        let accepted = session.acceptAPI(api, generation: session.generation, now: 1000)
+        #expect(accepted && session.confirmedWeeklyReset == 600_000)
+
+        let log = CurrentLimitSnapshot(accountID: "a", observedAt: 1010, source: "local", scopeKey: "thread:a",
+            windows: [.init(limitID: "codex", kind: "secondary", usedPercent: 0,
+                            durationMinutes: 10_080, resetsAt: 600_030)], sourceJSON: "{}")
+        let advanced = session.acceptLog(log, generation: session.generation, now: 1010)
+        #expect(advanced && session.snapshot?.windows.first?.resetsAt == 600_030)
+        #expect(session.confirmedWeeklyReset == 600_000)
+
+        session.invalidate()
+        #expect(session.confirmedWeeklyReset == nil)
+        let nextAccount = session.acceptAPI(snapshot("b", time: 1020), generation: session.generation, now: 1020)
+        #expect(nextAccount && session.confirmedWeeklyReset == nil)
+    }
+
     @Test func partialLogUpdatesOnlyItsWindow() {
         var state = CurrentLimitSession()
         let main = CurrentLimitWindow(limitID: "codex", kind: "primary", usedPercent: 10,

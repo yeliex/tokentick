@@ -152,6 +152,8 @@ Pin the current main seven-day cycle above history and select it on first entry 
 
 Query current-cycle local usage from collected facts using the same resolved first-observation boundary, account, and turn attribution as history. If no accepted matching cycle exists, keep local totals unknown while still showing the current limits. Do not infer a start by subtracting seven days or persist an active cycle in the history table.
 
+After an apparent early reset, show a provisional current cycle when the live login's API deadline and collected logs agree with the pending seven-day window, even while all observations show 0%. Use its first accepted observation and show that the previous cycle is awaiting confirmation. Withdraw the provisional range if the evidence changes, the login changes, or the prior deadline passes. Archive the previous cycle only when the normal completion rules accept it.
+
 ### Menu bar and windows
 
 Use one main window and a separate Settings scene, with native keyboard, selection, and accessibility behavior. Choosing About TokenTick in the app menu opens Settings → About, even when another section is already open. Closing the last visible or minimized ordinary window hides the Dock icon but leaves the menu-bar process running; reopening restores it. Do not add multiple main windows, tabs, or global shortcuts.
