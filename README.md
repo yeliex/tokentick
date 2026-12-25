@@ -134,7 +134,7 @@ The macOS app sends crash reports, sanitized operational errors, and session sta
 
 ## Testing
 
-Run `swift test` for Core tests. Set `TOKENTICK_TEST_NODE` to a Node.js executable with `node:sqlite` support to include the SQLite query contract tests; otherwise those tests are skipped. With Docker running, `script/test_remote_ssh.sh` tests incremental collection against an isolated SSH container using temporary keys. It does not use configured remote devices or modify your SSH configuration.
+Run `./script/test.sh` for Core and telemetry tests. Xcode keeps build products in its default DerivedData location. Set `TOKENTICK_TEST_NODE` to a Node.js executable with `node:sqlite` support to include the SQLite query contract tests. With Docker running, `./script/test_remote_ssh.sh` tests incremental collection against an isolated SSH container using temporary keys. It does not use configured remote devices or modify your SSH configuration.
 
 ## Documentation
 

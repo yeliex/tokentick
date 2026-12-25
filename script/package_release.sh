@@ -19,11 +19,12 @@ if [ "$#" -eq 2 ]; then
   BUILD_SETTINGS+=("MARKETING_VERSION=$1" "CURRENT_PROJECT_VERSION=$2")
 fi
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="$PROJECT_ROOT/.build/ReleaseDerivedData"
-LOG_DIR="$PROJECT_ROOT/.build/logs"
-RELEASE_DIR="$PROJECT_ROOT/.build/releases"
-mkdir -p "$LOG_DIR" "$RELEASE_DIR"
+source "$(dirname "${BASH_SOURCE[0]}")/release_paths.sh"
+LOG_DIR="$XCODE_DATA/Logs/TokenTickRelease"
+mkdir -p "$LOG_DIR"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "log_directory=$LOG_DIR" >>"$GITHUB_OUTPUT"
+fi
 
 for SCHEME in TokenTick tokentick; do
   BUILD_LOG="$LOG_DIR/release-$SCHEME-target-build.log"
@@ -31,8 +32,7 @@ for SCHEME in TokenTick tokentick; do
     BUILD_LOG="$LOG_DIR/release-cli-build.log"
   fi
   if xcodebuild -project "$PROJECT_ROOT/TokenTick.xcodeproj" -scheme "$SCHEME" \
-    -configuration Release -destination 'generic/platform=macOS' \
-    -derivedDataPath "$BUILD_DIR" ARCHS=arm64 \
+    -configuration Release -destination 'generic/platform=macOS' ARCHS=arm64 \
     "${BUILD_SETTINGS[@]}" -showBuildTimingSummary build >"$BUILD_LOG" 2>&1; then
     echo "$SCHEME Release build succeeded."
   else
@@ -43,11 +43,10 @@ for SCHEME in TokenTick tokentick; do
   fi
 done
 
-PRODUCTS="$BUILD_DIR/Build/Products/Release"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PRODUCTS/TokenTick.app/Contents/Info.plist")"
 SOURCE_REVISION="$(git -C "$PROJECT_ROOT" rev-parse --short=12 HEAD)"
 # Use a fresh directory so a failed build cannot overwrite previously verified artifacts.
-STAGING="$(mktemp -d "$RELEASE_DIR/local-XXXXXX")"
+STAGING="$(mktemp -d "$PRODUCTS/TokenTick-release-XXXXXX")"
 PACKAGE_NAME="TokenTick-$VERSION-local-$SOURCE_REVISION"
 PACKAGE_DIR="$STAGING/$PACKAGE_NAME"
 mkdir -p "$PACKAGE_DIR/bin" "$PACKAGE_DIR/Licenses"
@@ -57,10 +56,10 @@ mkdir -p "$PACKAGE_DIR/bin" "$PACKAGE_DIR/Licenses"
 # Extract the self-contained installation section from README to avoid duplicating instructions.
 awk '/^## Installation$/ { active=1; print "# TokenTick installation"; next } active && /^## / { exit } active { print }' \
   "$PROJECT_ROOT/README.md" >"$PACKAGE_DIR/README.md"
-cp "$BUILD_DIR/SourcePackages/checkouts/GRDB.swift/LICENSE" "$PACKAGE_DIR/Licenses/GRDB.txt"
-cp "$BUILD_DIR/SourcePackages/checkouts/zstd/LICENSE" "$PACKAGE_DIR/Licenses/Zstandard.txt"
-cp "$BUILD_DIR/SourcePackages/checkouts/Sparkle/LICENSE" "$PACKAGE_DIR/Licenses/Sparkle.txt"
-cp "$BUILD_DIR/SourcePackages/checkouts/sentry-cocoa/LICENSE.md" "$PACKAGE_DIR/Licenses/Sentry.txt"
+cp "$SOURCE_PACKAGES/checkouts/GRDB.swift/LICENSE" "$PACKAGE_DIR/Licenses/GRDB.txt"
+cp "$SOURCE_PACKAGES/checkouts/zstd/LICENSE" "$PACKAGE_DIR/Licenses/Zstandard.txt"
+cp "$SOURCE_PACKAGES/checkouts/Sparkle/LICENSE" "$PACKAGE_DIR/Licenses/Sparkle.txt"
+cp "$SOURCE_PACKAGES/checkouts/sentry-cocoa/LICENSE.md" "$PACKAGE_DIR/Licenses/Sentry.txt"
 
 APP_EXECUTABLE="$PACKAGE_DIR/TokenTick.app/Contents/MacOS/TokenTick"
 CLI_EXECUTABLE="$PACKAGE_DIR/bin/tokentick"
@@ -125,6 +124,7 @@ UPDATE_ARCHIVE="$STAGING/TokenTick-$VERSION.zip"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$PACKAGE_DIR/TokenTick.app" "$UPDATE_ARCHIVE"
 (cd "$STAGING" && /usr/bin/shasum -a 256 "TokenTick-$VERSION.zip" >"$UPDATE_ARCHIVE.sha256")
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "debug_symbols=$PRODUCTS/TokenTick.app.dSYM" >>"$GITHUB_OUTPUT"
   echo "release_directory=$STAGING" >>"$GITHUB_OUTPUT"
   echo "update_archive=$UPDATE_ARCHIVE" >>"$GITHUB_OUTPUT"
 fi

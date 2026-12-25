@@ -363,13 +363,15 @@ xcodebuild -project TokenTick.xcodeproj -scheme tokentick \
   -configuration Debug -destination 'platform=macOS' build
 
 # Test shared logic, or select a relevant suite.
-swift test
-swift test --filter UsagePricingTests
+./script/test.sh
+./script/test.sh TokenTickCoreTests/UsagePricingTests
 ```
 
 Set `TOKENTICK_TEST_NODE` to a local Node executable with `node:sqlite` to enable metadata query contract tests; otherwise those tests are skipped. With Docker running, `script/test_remote_ssh.sh` exercises SSH collection, incremental reads, compressed logs, project changes, and connection-test isolation using temporary keys and a loopback-only container. Its synthetic runtime layout does not establish compatibility with every real Codex installation or login shell.
 
-For an app build without launching or stopping processes, use the same `xcodebuild` command with `-scheme TokenTick` and `PRODUCT_BUNDLE_IDENTIFIER=com.yeliex.tokentick.debug` to isolate Debug preferences. The run script also supports `--debug`, `--logs`, `--telemetry`, and `--preview-limits`. Local Debug builds use Xcode's default DerivedData location and build logs; `BUILT_PRODUCTS_DIR` in `xcodebuild -showBuildSettings` locates the app and CLI. SwiftPM and release packaging retain their existing `.build` paths.
+For an app build without launching or stopping processes, use the same `xcodebuild` command with `-scheme TokenTick` and `PRODUCT_BUNDLE_IDENTIFIER=com.yeliex.tokentick.debug` to isolate Debug preferences. The run script also supports `--debug`, `--logs`, `--telemetry`, and `--preview-limits`.
+
+All local builds, tests, and Release packaging use Xcode's default DerivedData. Leave build locations unset. Read `BUILT_PRODUCTS_DIR` from `xcodebuild -showBuildSettings` to locate products. The test script runs the package workspace's `TokenTick-Package` scheme so both test targets use Xcode's build and test directories.
 
 For CLI validation, use `--database` with a database in a temporary directory outside the repository.
 
@@ -399,9 +401,9 @@ TOKENTICK_NOTARY_PROFILE="<keychain-profile>" ./script/package_release.sh
 # Explicit marketing version and increasing build number.
 ./script/package_release.sh 0.1.1 3
 
-# Generate an appcast from the resulting App-only archive.
+# Generate an appcast next to the App-only archive printed by the packaging script.
 # The output directory must not already exist.
-./script/generate_appcast.sh <App-update.zip> <release-notes.md> .build/appcast
+./script/generate_appcast.sh "$UPDATE_ARCHIVE" "$RELEASE_NOTES" "$(dirname "$UPDATE_ARCHIVE")/appcast"
 ```
 
 The app target depends on the distinctly named `TokenTickCLI` target to avoid build-directory collisions on case-insensitive filesystems. It embeds its signed executable at `Contents/Helpers/tokentick`. An adjacent resource-bundle symlink lets the embedded CLI use the app’s shared Core resources; standalone distribution still requires its adjacent Core resource bundle. Settings creates `/usr/local/bin` if needed, installs an absolute symbolic link at `/usr/local/bin/tokentick`, and refuses to replace existing filesystem entries. Moving the app after installation requires removing the old link and installing it again.
@@ -414,7 +416,7 @@ Debug builds do not create a Sparkle updater and omit update controls from the a
 
 Sparkle handles app updates using the feed configured in `TokenTick/Resources/Info.plist`, with hourly checks enabled by default. The app-linked CLI updates with Sparkle; independently copied CLI installations are updated manually. A feed URL in source is not proof that a release has been published.
 
-Build logs include Xcode timing summaries and use distinct App/CLI filenames on case-insensitive filesystems.
+Each distribution gets a fresh directory under Xcode's Release products. Build logs in the project's DerivedData logs include Xcode timing summaries and use distinct App/CLI filenames on case-insensitive filesystems.
 
 Pushing a `vMAJOR.MINOR.PATCH` tag triggers `.github/workflows/release.yml` on `macos-26`, creates notes and a signed appcast, and publishes the latest GitHub Release. The marketing version comes from the tag; `CFBundleVersion` comes from `GITHUB_RUN_NUMBER`. Keep build numbers increasing when changing the workflow.
 

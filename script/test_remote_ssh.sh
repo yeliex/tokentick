@@ -30,4 +30,4 @@ Host fixture
     StrictHostKeyChecking yes
     BatchMode yes
 CONFIG
-TOKENTICK_TEST_SSH_CONFIG="$fixture_dir/config" swift test --filter SSHIntegrationTests
+TOKENTICK_TEST_SSH_CONFIG="$fixture_dir/config" ./script/test.sh TokenTickCoreTests/SSHIntegrationTests

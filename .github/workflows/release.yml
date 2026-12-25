@@ -73,7 +73,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-debug-symbols
-          path: .build/ReleaseDerivedData/Build/Products/Release/TokenTick.app.dSYM
+          path: ${{ steps.package.outputs.debug_symbols }}
           if-no-files-found: error
           retention-days: 90
       - name: Upload Sentry debug symbols
@@ -81,6 +81,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: yeliex
           SENTRY_PROJECT: tokentick
+          DEBUG_SYMBOLS: ${{ steps.package.outputs.debug_symbols }}
         run: |
           if [ -z "$SENTRY_AUTH_TOKEN" ]; then
             echo "::warning::SENTRY_AUTH_TOKEN is not configured; debug symbols are retained as a workflow artifact."
@@ -91,18 +92,20 @@ jobs:
             https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Darwin-universal -o "$SENTRY_CLI"
           printf '%s  %s\n' b13d1efc827ba06b202e539c44e3ba3633b9b3f028e415de3392f320225ed91b "$SENTRY_CLI" | shasum -a 256 --check
           chmod +x "$SENTRY_CLI"
-          "$SENTRY_CLI" debug-files upload --wait .build/ReleaseDerivedData/Build/Products/Release/TokenTick.app.dSYM
+          "$SENTRY_CLI" debug-files upload --wait "$DEBUG_SYMBOLS"
       - name: Generate release notes
         env:
           VERSION: ${{ github.ref_name }}
+          RELEASE_DIRECTORY: ${{ steps.package.outputs.release_directory }}
         run: |
-          ./script/generate_release_notes.sh "$VERSION" > .build/release-notes.md
-          test -s .build/release-notes.md
+          ./script/generate_release_notes.sh "$VERSION" > "$RELEASE_DIRECTORY/release-notes.md"
+          test -s "$RELEASE_DIRECTORY/release-notes.md"
       - name: Generate signed appcast
         env:
           TOKENTICK_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           UPDATE_ARCHIVE: ${{ steps.package.outputs.update_archive }}
-        run: ./script/generate_appcast.sh "$UPDATE_ARCHIVE" .build/release-notes.md .build/appcast
+          RELEASE_DIRECTORY: ${{ steps.package.outputs.release_directory }}
+        run: ./script/generate_appcast.sh "$UPDATE_ARCHIVE" "$RELEASE_DIRECTORY/release-notes.md" "$RELEASE_DIRECTORY/appcast"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,14 +113,14 @@ jobs:
           RELEASE_DIRECTORY: ${{ steps.package.outputs.release_directory }}
         run: |
           gh release create "$VERSION" "$RELEASE_DIRECTORY"/*.zip "$RELEASE_DIRECTORY"/*.sha256 \
-            .build/appcast/appcast.xml --verify-tag --latest \
-            --title "TokenTick ${VERSION#v}" --notes-file .build/release-notes.md
+            "$RELEASE_DIRECTORY/appcast/appcast.xml" --verify-tag --latest \
+            --title "TokenTick ${VERSION#v}" --notes-file "$RELEASE_DIRECTORY/release-notes.md"
       - name: Upload build logs on failure
-        if: failure()
+        if: failure() && steps.package.outputs.log_directory != ''
         uses: actions/upload-artifact@v4
         with:
           name: release-build-logs
-          path: .build/logs/
+          path: ${{ steps.package.outputs.log_directory }}
       - name: Remove signing credentials
         if: always()
         run: |

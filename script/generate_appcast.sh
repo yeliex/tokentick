@@ -5,7 +5,6 @@ if [ "$#" -ne 3 ]; then
   echo "Usage: $0 App-update.zip release-notes.md new-output-directory" >&2
   exit 2
 fi
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARCHIVE="$1"
 NOTES="$2"
 OUTPUT="$3"
@@ -16,7 +15,8 @@ VERSION="${NAME#TokenTick-}"
 }
 test -s "$ARCHIVE"
 test -s "$NOTES"
-GENERATOR="$PROJECT_ROOT/.build/ReleaseDerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast"
+source "$(dirname "${BASH_SOURCE[0]}")/release_paths.sh"
+GENERATOR="$SOURCE_PACKAGES/artifacts/sparkle/Sparkle/bin/generate_appcast"
 test -x "$GENERATOR"
 # Use a separate directory so the full CLI distribution is not treated as another app update.
 mkdir "$OUTPUT"
