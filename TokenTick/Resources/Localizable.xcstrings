@@ -1,6 +1,56 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Main conversation": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "主对话" } }
+      }
+    },
+    "Agent only": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅此代理" } }
+      }
+    },
+    "1 subagent": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "1 个子代理" } }
+      }
+    },
+    "%lld subagents": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%lld 个子代理" } }
+      }
+    },
+    "%lld of %lld subagents": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "匹配 %1$lld/%2$lld 个子代理" } }
+      }
+    },
+    "%lld remaining": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "其余 %lld 个合计" } }
+      }
+    },
+    "Show 10 more": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "再显示 10 个" } }
+      }
+    },
+    "Show all": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全部显示" } }
+      }
+    },
+    "Expand %@": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "展开 %@" } }
+      }
+    },
+    "Collapse %@": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "收起 %@" } }
+      }
+    },
     "Local requests": {
       "localizations": {
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "本地请求" } }
@@ -2353,13 +2403,13 @@
         }
       }
     },
-    "Search task title or ID": {
+    "Search title, agent or ID": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜索任务标题或 ID"
+            "value": "搜索标题、子代理或 ID"
           }
         }
       }

@@ -3,6 +3,7 @@
 A native macOS app and CLI for tracking **Codex usage limits, token usage, estimated API costs, and local storage**. A Codex-focused alternative to [CodexBar](https://github.com/steipete/CodexBar) and [ccusage](https://ccusage.com/guide/).
 
 - Explore usage by day, task, project, and model.
+- Expand a conversation to compare its own usage with each subagent. Open request records directly from Overview or Usage details.
 - Monitor current limits and review completed weekly windows.
 - Get system notifications when limits reset, with optional confetti or fireworks.
 - Estimate when limits will run out or how much allowance will remain at reset, starting with the current cycle's average pace and adapting as new usage observations arrive.

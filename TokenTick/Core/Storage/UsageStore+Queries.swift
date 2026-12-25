@@ -78,18 +78,10 @@ extension UsageStore {
             arguments += ["title_device": device]
         }
         let rows = try Row.fetchAll(db, sql: """
-            \(source)SELECT \(group) AS group_value, COUNT(*) OVER() AS total_groups, SUM(record_count) AS records,
+            \(source)SELECT \(group) AS group_value, COUNT(*) OVER() AS total_groups,
                 MIN(MIN(NULLIF(date, 'unknown'))) OVER() AS data_from_date,
                 MAX(MAX(NULLIF(date, 'unknown'))) OVER() AS data_through_date,
-                SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens,
-                SUM(output_tokens) AS output_tokens, SUM(cache_read_tokens) AS cache_read_tokens,
-                SUM(cache_write_tokens) AS cache_write_tokens, SUM(reasoning_tokens) AS reasoning_tokens,
-                SUM(known_amount) AS known_amount, SUM(api_known_amount) AS api_known_amount,
-                SUM(api_unpriced_records) AS api_unpriced_records, SUM(input_amount) AS input_amount,
-                SUM(output_amount) AS output_amount, SUM(cache_read_amount) AS cache_read_amount,
-                SUM(cache_write_amount) AS cache_write_amount, SUM(complete_amount) AS complete_amount,
-                SUM(unpriced_tokens) AS unpriced_tokens, SUM(unpriced_records) AS unpriced_records,
-                SUM(unattributed_tokens) AS unattributed_tokens
+                \(StatisticsSQL.summarySums)
             FROM statistics WHERE \(filters) GROUP BY group_value
             ORDER BY \(order)
             LIMIT :limit OFFSET :offset

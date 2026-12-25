@@ -12,6 +12,9 @@ public enum UsageValueFilter: Sendable, Equatable, Hashable {
 public struct UsageFilters: Sendable, Equatable, Hashable {
     public var device: UsageValueFilter = .all
     public var thread: UsageValueFilter = .all
+    // A displayed branch can span devices, each with its own thread lineage.
+    var conversationMembers: [String: [String]]?
+    var throughRecordID: Int64?
     public var project: UsageValueFilter = .all
     public var model: UsageValueFilter = .all
     public var day: UsageValueFilter = .all
@@ -22,8 +25,8 @@ public struct UsageFilters: Sendable, Equatable, Hashable {
     public var usesCycleTurnDates = false
     public init() {}
     public var isEmpty: Bool {
-        device == .all && thread == .all && project == .all && model == .all && day == .all && search.isEmpty
-            && occurredFrom == nil && occurredBefore == nil
+        device == .all && thread == .all && conversationMembers == nil && project == .all && model == .all && day == .all && search.isEmpty
+            && occurredFrom == nil && occurredBefore == nil && throughRecordID == nil
     }
 }
 

@@ -10,6 +10,7 @@ final class UsageDetailsState {
     var dashboard = DashboardModel()
     var page = 0
     var selectedRow: String?
+    var expansion = ConversationExpansion()
     var filters = UsageFilters()
     var account: UsageAccountScope = .all
     var sort = UsageSort.automatic
@@ -21,23 +22,20 @@ final class UsageDetailsState {
     var retry = 0
 }
 
-struct UsageRecordDestination { let title: String; let query: UsageQuery }
-
-enum UsageDetailDestination {
-    case summary(UsageSummaryDestination)
-    case records(UsageRecordDestination)
-}
-
-struct UsageSummaryDestination: Identifiable {
+struct UsageDetailSelection: Identifiable {
     let id = UUID()
     let row: UsageDisplayRow
     let query: UsageQuery
 }
 
+enum UsageDetailDestination {
+    case summary(UsageDetailSelection)
+    case records(UsageDetailSelection)
+}
+
 
 struct UsageDetailsView: View {
     @Environment(ApplicationModel.self) private var app
-    @Binding var initialQuery: UsageQuery?
     @Bindable var state: UsageDetailsState
     private struct Request: Hashable { let query: UsageQuery; let refresh: Int; let retry: Int }
     private var timezone: TimeZone { TimeZone(identifier: app.status?.timezone ?? "UTC") ?? .gmt }
@@ -64,7 +62,7 @@ struct UsageDetailsView: View {
                             }.pickerStyle(.segmented).labelsHidden().fixedSize(horizontal: true, vertical: true)
                             UsageDateFilter(period: periodSelection, from: $state.customFrom, through: $state.customThrough,
                                             periods: [.today, .week, .month, .quarter, .year, .all], timezone: timezone)
-                        TextField(String(localized: "Search task title or ID"), text: $state.filters.search)
+                        TextField(String(localized: "Search title, agent or ID"), text: $state.filters.search)
                             .textFieldStyle(.roundedBorder).frame(width: 180)
                         if deviceIDs.count > 1 {
                             Picker(String(localized: "Device"), selection: $state.filters.device) {
@@ -112,9 +110,10 @@ struct UsageDetailsView: View {
                     ProgressView(String(localized: "Loading usage")).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     UsageTableView(rows: state.dashboard.rows, isThread: state.grouping == .thread,
-                                   hasMore: state.dashboard.hasMore, totalGroups: state.dashboard.totalGroups, selection: $state.selectedRow, page: $state.page, openRow: openRow, showDetails: { row in
-                                       state.detail = .summary(UsageSummaryDestination(row: row,
-                                           query: query.focused(on: query.grouping, value: row.summary.group)))
+                                   hasMore: state.dashboard.hasMore, totalGroups: state.dashboard.totalGroups,
+                                   selection: $state.selectedRow, page: $state.page, expansion: $state.expansion,
+                                   openRow: openRow, showDetails: { row in
+                                       state.detail = .summary(UsageDetailSelection(row: row, query: row.focusedQuery(query)))
                                    })
                         .overlay {
                             if state.dashboard.rows.isEmpty { ContentUnavailableView(String(localized: "No usage in the selected range"), systemImage: "tablecells") }
@@ -128,27 +127,20 @@ struct UsageDetailsView: View {
                 switch state.detail {
                 case .summary(let destination):
                     HStack {
-                        Text(destination.row.title).font(.headline).lineLimit(1)
+                        Text(destination.row.detailTitle).font(.headline).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button(String(localized: "Close")) { state.detail = nil }.keyboardShortcut(.cancelAction)
                     }.padding(20)
                     Divider()
-                    UsageSummaryInspector(row: destination.row, query: destination.query) { focused in
-                        state.detail = .records(UsageRecordDestination(title: destination.row.title, query: focused))
+                    UsageSummaryInspector(row: destination.row, query: destination.query) {
+                        state.detail = .records(destination)
                     }
                 case .records(let destination):
-                    UsageRecordsView(title: destination.title, query: destination.query, scope: .all,
-                                     onClose: { state.detail = nil })
+                    UsageRecordsView(destination: destination) { state.detail = nil }
                 case nil:
                     EmptyView()
                 }
             }.frame(width: 800, height: 600)
-        }
-        .task {
-            if let initialQuery {
-                state.detail = .records(UsageRecordDestination(title: String(localized: "Request records"), query: initialQuery))
-                self.initialQuery = nil
-            }
         }
         .task(id: Request(query: query, refresh: app.usageRefreshID, retry: state.retry)) {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
@@ -174,6 +166,7 @@ struct UsageDetailsView: View {
             }
         }
         .onChange(of: criteria) {
+            state.expansion.clearSearchOverrides()
             if state.restoredCriteria == criteria { state.restoredCriteria = nil; return }
             state.page = 0; state.selectedRow = nil
         }
@@ -186,10 +179,10 @@ struct UsageDetailsView: View {
         }.fixedSize(horizontal: true, vertical: false)
     }
     private func openRow(_ row: UsageDisplayRow) {
-        let focused = query.focused(on: query.grouping, value: row.summary.group)
-        state.selectedRow = nil
+        let focused = row.focusedQuery(query)
         if state.grouping == .thread || (state.grouping == .day && row.summary.group == nil) {
-            state.detail = .records(UsageRecordDestination(title: row.title, query: focused))
+            state.selectedRow = row.id
+            state.detail = .records(UsageDetailSelection(row: row, query: focused))
         } else {
             var next = focused
             next.grouping = .thread

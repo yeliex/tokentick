@@ -20,12 +20,32 @@ struct UsageFiltersSQL {
                 values += StatementArguments(["filter_\(key)": value])
             }
         }
+        if let through = filters.throughRecordID {
+            parts.append("u.id <= :through_record")
+            values += ["through_record": through]
+        }
+        if let members = filters.conversationMembers {
+            let devices = members.keys.sorted().enumerated().map { index, device in
+                values += ["branch_device\(index)": device]
+                let ids = members[device, default: []].enumerated().map { offset, id in
+                    let key = "branch_\(index)_\(offset)"
+                    values += [key: id]
+                    return ":\(key)"
+                }
+                return "(u.device = :branch_device\(index) AND u.thread_id IN (\(ids.joined(separator: ","))))"
+            }
+            parts.append(devices.isEmpty ? "0" : "(\(devices.joined(separator: " OR ")))")
+        }
         if !filters.search.isEmpty {
             parts.append("""
-                (tokentick_contains(t.title, :filter_search) OR tokentick_contains(u.thread_id, :filter_search)
+                (tokentick_contains(u.thread_id, :filter_search)
                  OR tokentick_contains(t.agent_nickname, :filter_search)
-                 OR EXISTS (SELECT 1 FROM threads p WHERE p.thread_id=t.parent_thread_id AND p.device=t.device
-                            AND tokentick_contains(p.title, :filter_search)))
+                 OR (u.device, u.thread_id) IN (
+                    WITH RECURSIVE matches(device,id) AS (
+                        SELECT device,thread_id FROM threads WHERE tokentick_contains(title, :filter_search)
+                        UNION
+                        SELECT t.device,t.thread_id FROM threads t JOIN matches m ON t.device=m.device AND t.parent_thread_id=m.id
+                    ) SELECT device,id FROM matches))
                 """)
             values += ["filter_search": filters.search]
         }

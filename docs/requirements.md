@@ -36,7 +36,7 @@ The built-in local source performs full log discovery at app startup and on manu
 - Keep unknown models in token totals and expose incomplete pricing. Missing values and zero are different.
 - Use the latest task title and project mapping. Project renames or reassignment update historical grouping without changing tokens or timestamps. Projects with the same resolved name share a group.
 - Resolve projects from Codex's saved projects and explicit task assignments. An arbitrary working-directory basename is not a project. Explicit projectless tasks use the `Chat` group; missing information alone is not proof of projectless status.
-- Show spawned subagents with the parent task title, a Subagent label, and the recorded nickname. Keep their usage owned by the subagent task and group it under the parent's project.
+- Group explicitly spawned subagents under the parent conversation. Keep each agent's usage attributed to its own task and inherit the parent's project. Show the recorded nickname and a Subagent label in the tree. Forks remain separate conversations.
 
 ## Collection and privacy
 
@@ -136,13 +136,17 @@ Three concentric rings break usage down by model, usage mode, and recorded reaso
 
 Group confirmed compaction requests as Context compaction in the reasoning effort ring and list. Keep their recorded effort available in request details and count their usage as usual under their model and usage mode. Mark compaction in the regular request list and details.
 
-Recent tasks show only consumption within the selected interval and are ordered by the latest usage in that interval. Opening a task carries the exact interval into Usage details.
+Recent conversations shows up to ten root conversations ordered by the most recent consumption anywhere in each tree within the selected interval. Expand a branch to see its own usage first and up to three immediate subagents in recent activity order. Clicking a title opens request records directly over Overview for that row and the exact selected interval. Closing the sheet keeps the user on Overview and leaves Usage details unchanged.
 
 ### Usage details
 
 Keep daily/project/task grouping, dates, search, project, model, account when applicable, and sorting in a compact filter row. Project and model choices come from usage within the selected date scope. Custom dates use an apply/cancel popover; no duplicate date editor is needed.
 
 Show tokens, costs, and event counts above a paginated table. Selecting a day or project updates the visible filters and shows contributing tasks. A task opens a request sheet; summary details open a statistics sheet. Closing a sheet preserves grouping, filters, and pagination. Open details use a stable snapshot; older asynchronous queries cannot replace newer results.
+
+Task grouping sorts and paginates whole conversations, with 100 roots per page. Expand a branch to compare its own usage with up to ten immediate subagents in the selected sort order. In both views, branches start collapsed, keep their totals when expanded, and show a subtotal for any remaining children. Reveal up to ten more at a time. Use the disclosure arrow or left and right arrow keys to navigate branches and Return to open the selected row.
+
+Search supports task titles, IDs and agent nicknames. Keep the path to a matching descendant visible and count only matching requests. Show the number of matching agents out of the active agents in scope when a filter excludes agents. Request records and model breakdowns cover the selected branch or its own usage, as applicable. Combined request lists identify the originating conversation or agent.
 
 ### Plan usage
 

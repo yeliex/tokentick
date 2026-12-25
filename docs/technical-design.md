@@ -271,7 +271,11 @@ Zero rate does not predict exhaustion; 100% is exhausted. Invalid/reset-expired 
 
 CLI date bounds are inclusive local calendar dates converted to half-open UTC intervals. Overview Today is `[local midnight, now)`; 7/30/90-day and one-year ranges are `[now − days × 86400, now)`, with 365 days per year. Calendar midnight respects DST. Records without precise timestamps are excluded from exact rolling ranges but retained in Lifetime.
 
-Use the same range for summaries, charts, groups, and drill-down. Overview reads its sections in one database snapshot. Trend grouping is daily, Monday-based weekly for one year, or monthly for Lifetime. Recent tasks are selected by latest consumption inside the selected range, then aggregated within that same range.
+Use the same range for summaries, charts, groups, and drill-down. Overview reads its sections in one database snapshot. Trend grouping is daily, Monday-based weekly for one year, or monthly for Lifetime.
+
+Overview and the Task table resolve spawn ancestry per device in SQLite and rank root conversations before applying a limit or offset. Aggregate each contributing thread once, using current per-device thread statistics for unfiltered calendar queries and usage facts for exact ranges or intersecting filters. Build the selected trees from those contributions, including ancestors whose own records did not match. Unresolved threads remain standalone. CLI thread groups retain individual task IDs.
+
+Branch drill-down carries the contributing device and thread pairs, the original filters and a record ID upper bound from the read snapshot. This keeps appended requests from shifting open pages. The same scope drives the model breakdown and request list. Window-owned disclosure state is separate for Overview and Usage details. Search expansion does not overwrite manual disclosure choices.
 
 The usage-mode ring groups requests by the context tier from the selected price calculation. When a context waiver applies, a subscription Fast request over the API threshold belongs to Fast in the allowance estimate and to Fast + long context in the API comparison.
 

@@ -57,6 +57,32 @@ public struct UsageSummary: Codable, Sendable, Equatable {
 }
 
 extension UsageSummary {
+    /// Combine disjoint branches, preserving SQLite SUM semantics for missing components.
+    public static func combining(_ summaries: [Self], group: String? = nil) -> Self {
+        func sum(_ field: KeyPath<Self, Int64?>) -> Int64? {
+            var total: Int64?
+            for summary in summaries {
+                guard let value = summary[keyPath: field] else { continue }
+                guard let next = CloudUsageDay.add(total, value) else { return nil }
+                total = next
+            }
+            return total
+        }
+        return Self(group: group, records: summaries.reduce(0) { $0 + $1.records },
+            totalTokens: summaries.reduce(0) { $0 + $1.totalTokens },
+            inputTokens: sum(\.inputTokens), outputTokens: sum(\.outputTokens),
+            cachedInputTokens: sum(\.cachedInputTokens), cacheWriteInputTokens: sum(\.cacheWriteInputTokens),
+            reasoningOutputTokens: sum(\.reasoningOutputTokens), knownAmountNanoUSD: sum(\.knownAmountNanoUSD),
+            apiKnownAmountNanoUSD: sum(\.apiKnownAmountNanoUSD),
+            apiUnpricedRecords: summaries.reduce(0) { $0 + $1.apiUnpricedRecords },
+            inputAmountNanoUSD: sum(\.inputAmountNanoUSD), outputAmountNanoUSD: sum(\.outputAmountNanoUSD),
+            cacheReadAmountNanoUSD: sum(\.cacheReadAmountNanoUSD), cacheWriteAmountNanoUSD: sum(\.cacheWriteAmountNanoUSD),
+            completeAmountNanoUSD: sum(\.completeAmountNanoUSD),
+            unpricedTokens: summaries.reduce(0) { $0 + $1.unpricedTokens },
+            unpricedRecords: summaries.reduce(0) { $0 + $1.unpricedRecords },
+            unattributedTokens: summaries.reduce(0) { $0 + $1.unattributedTokens })
+    }
+
     public static func combinedEstimate(local: Int64?, cloudAmount: Int64?) -> Int64? {
         CloudUsageDay.add(local, cloudAmount)
     }

@@ -38,18 +38,6 @@ enum UsagePeriod: String, CaseIterable, Identifiable {
     }
 }
 
-struct UsageDisplayRow: Identifiable, Sendable, Equatable {
-    let summary: UsageSummary
-    let thread: ThreadInfo?
-    let grouping: UsageGrouping
-    var id: String { summary.group.map { "value:" + $0 } ?? "unknown" }
-    var title: String {
-        if grouping == .project { return UsageFormatting.project(summary.group) }
-        return UsageFormatting.taskTitle(thread?.title, id: summary.group, parentTitle: thread?.parentTitle,
-                                         parentID: thread?.parentThreadID, nickname: thread?.agentNickname)
-    }
-}
-
 @MainActor @Observable
 final class DashboardModel {
     var rows: [UsageDisplayRow] = []
@@ -69,12 +57,14 @@ final class DashboardModel {
         do {
             let worker = Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
+                if query.grouping == .thread {
+                    let page = try store.conversationPage(query)
+                    return (page.rows.map(UsageDisplayRow.init(conversation:)), page.totals.rows.first,
+                            page.hasMore, page.totalGroups, page.totals.dataFromDate, page.totals.dataThroughDate)
+                }
                 let report = try store.usageReport(query)
                 try Task.checkCancellation()
-                let selectedDevice: String?
-                if case .value(let id) = query.filters.device { selectedDevice = id } else { selectedDevice = nil }
-                let names = query.grouping == .thread ? try store.threadInfo(ids: report.rows.compactMap(\.group), device: selectedDevice) : [:]
-                let rows = report.rows.map { UsageDisplayRow(summary: $0, thread: $0.group.flatMap { names[$0] }, grouping: query.grouping) }
+                let rows = report.rows.map { UsageDisplayRow(summary: $0, thread: nil, grouping: query.grouping) }
                 var totalQuery = query
                 totalQuery.grouping = .total
                 totalQuery.offset = 0

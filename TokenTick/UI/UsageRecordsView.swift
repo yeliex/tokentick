@@ -5,9 +5,19 @@ import TokenTickCore
 
 struct UsageRecordsView: View {
     @Environment(ApplicationModel.self) private var app
-    let title: String
-    let query: UsageQuery
-    let scope: UsageRecordScope
+    let destination: UsageDetailSelection
+    private var query: UsageQuery { destination.query }
+    private var timezone: TimeZone { TimeZone(identifier: query.timezone ?? "UTC") ?? .gmt }
+    private var range: String {
+        if let from = query.filters.occurredFrom, let before = query.filters.occurredBefore {
+            return "\(UsageFormatting.timestamp(from, timezone: timezone)) – \(UsageFormatting.timestamp(before, timezone: timezone))"
+        }
+        if case .value(let day) = query.filters.day { return day }
+        if let from = query.fromDate, let through = query.throughDate {
+            return from == through ? from : "\(from) – \(through)"
+        }
+        return String(localized: "Lifetime")
+    }
     var onClose: () -> Void
     @State private var records: [UsageRecord] = []
     @State private var selectedRecord: UsageRecord?
@@ -17,12 +27,19 @@ struct UsageRecordsView: View {
     @State private var error: String?
 
     var body: some View {
+        let title = destination.row.detailTitle
+        let summary = destination.row.summary
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
-                    Text(String(localized: "Usage details"))
-                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Text(String(localized: "Request records"))
+                        Text(String(localized: "Requests: \(summary.records.formatted())"))
+                        Text(verbatim: "\(UsageFormatting.tokens(summary.totalTokens)) Tokens")
+                        Text(UsageFormatting.money(summary.knownAmountNanoUSD))
+                        APIAmountNote(estimate: summary.knownAmountNanoUSD, api: summary.apiKnownAmountNanoUSD)
+                    }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer()
                 Button(String(localized: "Close"), action: onClose).keyboardShortcut(.cancelAction)
@@ -33,13 +50,18 @@ struct UsageRecordsView: View {
                 VStack(spacing: 0) {
                     Table(records) {
                         TableColumn(String(localized: "Time")) { row in
-                            Text(row.occurredAt.map { UsageFormatting.timestamp($0, timezone: TimeZone(identifier: query.timezone ?? "UTC") ?? .gmt) }
+                            Text(row.occurredAt.map { UsageFormatting.timestamp($0, timezone: timezone) }
                                  ?? row.usageDate ?? String(localized: "Unknown"))
                         }.width(162)
                         TableColumn(String(localized: "Model")) { row in
                             let model = row.model ?? String(localized: "Other")
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(model).lineLimit(1).help(model)
+                                if destination.row.isBranch {
+                                    let source = row.parentThreadID == nil ? String(localized: "Main conversation")
+                                        : row.agentNickname ?? row.threadID ?? String(localized: "Subagent")
+                                    Text(source).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(source)
+                                }
                                 if row.isContextCompaction {
                                     Text("Context compaction").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
@@ -69,6 +91,7 @@ struct UsageRecordsView: View {
                     Divider()
                     HStack {
                         Text(String(localized: "Page \(page + 1)")).foregroundStyle(.secondary)
+                        Text(range).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(range)
                         Spacer()
                         Button(String(localized: "Previous")) { page -= 1 }.disabled(page == 0 || loading)
                         Button(String(localized: "Next")) { page += 1 }.disabled(!hasMore || loading)
@@ -85,10 +108,10 @@ struct UsageRecordsView: View {
                     Button(String(localized: "Close")) { selectedRecord = nil }.keyboardShortcut(.cancelAction)
                 }.padding(20)
                 Divider()
-                UsageRecordDetail(record: record, timezone: TimeZone(identifier: query.timezone ?? "UTC") ?? .gmt)
+                UsageRecordDetail(record: record, timezone: timezone)
             }.frame(width: 600, height: 580)
         }
-        .task(id: "\(page)/\(app.usageRefreshID)") {
+        .task(id: page) {
             guard let store = app.store else { return }
             loading = records.isEmpty; error = nil
             var request = query
@@ -97,7 +120,7 @@ struct UsageRecordsView: View {
             do {
                 let worker = Task.detached(priority: .userInitiated) {
                     try Task.checkCancellation()
-                    return try store.usageRecords(current, scope: scope)
+                    return try store.usageRecords(current)
                 }
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled else { return }

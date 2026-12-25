@@ -29,7 +29,7 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(ApplicationModel.self) private var app
     @SceneStorage("main.page") private var selectedPage = AppPage.overview.rawValue
-    @State private var detailRequest: UsageQuery?
+    @State private var recentExpansion = ConversationExpansion()
     @State private var usageState = UsageDetailsState()
     @State private var limitsState = LimitsPageState()
     private var page: AppPage { AppPage(rawValue: selectedPage) ?? .overview }
@@ -83,9 +83,8 @@ struct ContentView: View {
                     }
                 } else {
                     switch page {
-                    case .overview:
-                        OverviewView { query in detailRequest = query; selectedPage = AppPage.usage.rawValue }
-                    case .usage: UsageDetailsView(initialQuery: $detailRequest, state: usageState)
+                    case .overview: OverviewView(expansion: $recentExpansion)
+                    case .usage: UsageDetailsView(state: usageState)
                     case .limits: LimitsView(state: limitsState)
                     case .storage: CodexStorageView()
                     }

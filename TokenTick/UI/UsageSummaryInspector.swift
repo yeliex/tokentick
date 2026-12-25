@@ -23,18 +23,17 @@ struct UsageDetailField: View {
 struct UsageSummaryInspector: View {
     let row: UsageDisplayRow
     let query: UsageQuery
-    var openRecords: (UsageQuery) -> Void
+    var openRecords: () -> Void
     @Environment(ApplicationModel.self) private var app
     @State private var models: [UsageSummary] = []
     @State private var modelError: String?
-    private struct Request: Hashable { let query: UsageQuery; let refresh: Int }
     var body: some View {
         Form {
             Section {
-                Button(String(localized: "Show request records")) { openRecords(query) }
+                Button(String(localized: "Show request records"), action: openRecords)
             }
             Section(String(localized: "Attribution")) {
-                Text(row.title).font(.headline).textSelection(.enabled)
+                Text(row.detailTitle).font(.headline).textSelection(.enabled)
                 if let thread = row.thread {
                     UsageDetailField(String(localized: "Task ID"), value: thread.id)
                     UsageDetailField(String(localized: "Project"), value: UsageFormatting.project(thread.projectName))
@@ -67,7 +66,7 @@ struct UsageSummaryInspector: View {
                 }
             }
         }.formStyle(.grouped).scrollContentBackground(.hidden).textSelection(.enabled)
-            .task(id: Request(query: query, refresh: app.usageRefreshID)) {
+            .task(id: query) {
                 guard let store = app.store else { return }
                 var request = query
                 request.grouping = .model; request.offset = 0; request.limit = 10_000; request.sort = .tokens

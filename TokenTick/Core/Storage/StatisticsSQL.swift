@@ -42,6 +42,36 @@ enum StatisticsSQL {
 
     static var columns: String { "\(groupColumns), \(metricColumns)" }
 
+    static let factAmounts = """
+        tokentick_known_amount(u.input_amount, u.output_amount, u.cache_read_amount, u.cache_write_amount, u.amount) AS known_amount,
+        tokentick_known_amount(u.api_input_amount,u.api_output_amount,u.api_cache_read_amount,u.api_cache_write_amount,u.api_amount) AS api_known_amount
+        """
+
+    static let factSums = """
+        SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+        SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_write_tokens) AS cache_write_tokens,
+        SUM(reasoning_tokens) AS reasoning_tokens, SUM(input_amount) AS input_amount,
+        SUM(output_amount) AS output_amount, SUM(cache_read_amount) AS cache_read_amount,
+        SUM(cache_write_amount) AS cache_write_amount, SUM(amount) AS complete_amount,
+        SUM(CASE WHEN amount IS NULL THEN total_tokens ELSE 0 END) AS unpriced_tokens,
+        SUM(CASE WHEN thread_id IS NULL THEN total_tokens ELSE 0 END) AS unattributed_tokens,
+        COUNT(*) AS record_count, SUM(known_amount) AS known_amount,
+        SUM(CASE WHEN amount IS NULL THEN 1 ELSE 0 END) AS unpriced_records,
+        SUM(api_known_amount) AS api_known_amount, SUM(api_amount IS NULL) AS api_unpriced_records
+        """
+
+    static let summarySums = """
+        SUM(record_count) AS records, SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens,
+        SUM(output_tokens) AS output_tokens, SUM(cache_read_tokens) AS cache_read_tokens,
+        SUM(cache_write_tokens) AS cache_write_tokens, SUM(reasoning_tokens) AS reasoning_tokens,
+        SUM(known_amount) AS known_amount, SUM(api_known_amount) AS api_known_amount,
+        SUM(api_unpriced_records) AS api_unpriced_records, SUM(input_amount) AS input_amount,
+        SUM(output_amount) AS output_amount, SUM(cache_read_amount) AS cache_read_amount,
+        SUM(cache_write_amount) AS cache_write_amount, SUM(complete_amount) AS complete_amount,
+        SUM(unpriced_tokens) AS unpriced_tokens, SUM(unpriced_records) AS unpriced_records,
+        SUM(unattributed_tokens) AS unattributed_tokens
+        """
+
     /// Aggregate by day, task, and model in SQLite before expanding dimensions to avoid multiplying every record.
     static var aggregate: String { aggregate(predicate: "1") }
 
@@ -58,22 +88,11 @@ enum StatisticsSQL {
                 u.device, u.account_id, u.thread_id, t.project_name, u.model, u.total_tokens,
                 u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.reasoning_tokens,
                 u.input_amount, u.output_amount, u.cache_read_amount, u.cache_write_amount, u.amount,
-                tokentick_known_amount(u.input_amount, u.output_amount, u.cache_read_amount, u.cache_write_amount, u.amount) AS known_amount,
-                u.api_amount, tokentick_known_amount(u.api_input_amount,u.api_output_amount,u.api_cache_read_amount,u.api_cache_write_amount,u.api_amount) AS api_known_amount
+                u.api_amount, \(factAmounts)
             FROM usage u LEFT JOIN threads t ON t.thread_id = u.thread_id AND t.device = u.device
             WHERE (u.source = 'local' OR u.thread_id IS NOT NULL) AND (\(predicate))
         ), compact AS MATERIALIZED (
-            SELECT device, day, account_id, thread_id, project_name, model,
-                SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
-                SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_write_tokens) AS cache_write_tokens,
-                SUM(reasoning_tokens) AS reasoning_tokens, SUM(input_amount) AS input_amount,
-                SUM(output_amount) AS output_amount, SUM(cache_read_amount) AS cache_read_amount,
-                SUM(cache_write_amount) AS cache_write_amount, SUM(amount) AS complete_amount,
-                SUM(CASE WHEN amount IS NULL THEN total_tokens ELSE 0 END) AS unpriced_tokens,
-                SUM(CASE WHEN thread_id IS NULL THEN total_tokens ELSE 0 END) AS unattributed_tokens,
-                COUNT(*) AS record_count, SUM(known_amount) AS known_amount,
-                SUM(CASE WHEN amount IS NULL THEN 1 ELSE 0 END) AS unpriced_records,
-                SUM(api_known_amount) AS api_known_amount, SUM(api_amount IS NULL) AS api_unpriced_records
+            SELECT device, day, account_id, thread_id, project_name, model, \(factSums)
             FROM facts GROUP BY device, day, account_id, thread_id, project_name, model
         )
         SELECT device, CASE WHEN scope = 0 THEN 'all' WHEN account_id IS NULL THEN 'unknown' ELSE 'value:' || account_id END AS account_key,

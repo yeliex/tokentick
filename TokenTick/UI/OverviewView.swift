@@ -15,7 +15,8 @@ extension UsageSourceScope {
 struct OverviewView: View {
     @Environment(ApplicationModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
-    var openConversation: (UsageQuery) -> Void
+    @Binding var expansion: ConversationExpansion
+    @State private var records: UsageDetailSelection?
     @SceneStorage("overview.period") private var storedPeriod = OverviewPeriod.week.rawValue
     private var period: OverviewPeriod { OverviewPeriod(rawValue: storedPeriod) ?? .week }
     @State private var accountOptions: (includeCloud: Bool, ids: [String])?
@@ -108,6 +109,10 @@ struct OverviewView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(32).frame(maxWidth: 1280).frame(maxWidth: .infinity)
+        }
+        .sheet(item: $records) { selection in
+            UsageRecordsView(destination: selection) { records = nil }
+                .frame(width: 800, height: 600)
         }
         .onAppear { app.visibleOverviewPeriod = period }
         .onChange(of: period) { app.visibleOverviewPeriod = period }
@@ -233,34 +238,24 @@ struct OverviewView: View {
             if report.conversations.isEmpty {
                 Text(String(localized: "No usage attributed to conversations")).foregroundStyle(.secondary).padding(.vertical)
             }
-            ForEach(report.conversations) { conversation in
-                let thread = conversation.thread
-                let title = UsageFormatting.taskTitle(thread.title, id: thread.id, parentTitle: thread.parentTitle,
-                                                      parentID: thread.parentThreadID, nickname: thread.agentNickname)
-                Button {
-                    var focused = report.query.focused(on: .thread, value: conversation.id)
-                    focused.grouping = .thread
-                    openConversation(focused)
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(title).lineLimit(1)
-                                .truncationMode(thread.parentThreadID != nil ? .middle : .tail)
-                                .help(title)
-                            Text(UsageFormatting.project(conversation.thread.projectName))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                .help(UsageFormatting.project(conversation.thread.projectName))
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 3) {
-                            Text(UsageFormatting.money(conversation.summary.knownAmountNanoUSD))
-                            APIAmountNote(estimate: conversation.summary.knownAmountNanoUSD, api: conversation.summary.apiKnownAmountNanoUSD)
-                        }.frame(minWidth: 105, alignment: .trailing)
-                        TokenText(value: conversation.summary.totalTokens).frame(width: 100, alignment: .trailing)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }.monospacedDigit().contentShape(Rectangle()).padding(.vertical, 5)
-                }.buttonStyle(.plain)
-                Divider()
+            let rows = report.conversations.map(UsageDisplayRow.init(conversation:))
+            ForEach(expansion.visibleRows(rows, initialCount: 3)) { row in
+                let open = { records = UsageDetailSelection(row: row, query: row.focusedQuery(report.query)) }
+                if row.depth == 0 && row.id != rows.first?.id { Divider() }
+                HStack(spacing: 16) {
+                    ConversationLabel(row: row, expansion: $expansion, initialCount: 3, open: open)
+                    Button(action: open) {
+                        HStack(spacing: 16) {
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(UsageFormatting.money(row.summary.knownAmountNanoUSD))
+                                APIAmountNote(estimate: row.summary.knownAmountNanoUSD, api: row.summary.apiKnownAmountNanoUSD)
+                            }.frame(minWidth: 105, alignment: .trailing)
+                            TokenText(value: row.summary.totalTokens).frame(width: 100, alignment: .trailing)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                .opacity(row.isRemainder ? 0 : 1)
+                        }.monospacedDigit().contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(row.isRemainder)
+                }.padding(.vertical, row.depth == 0 ? 5 : 1)
             }
         }.usageSurface()
     }
