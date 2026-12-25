@@ -44,10 +44,13 @@ struct OverviewView: View {
                                 Text("Tokens").font(.callout).foregroundStyle(.secondary)
                                 Text(UsageFormatting.tokens(total.reportedTokens)).font(.system(size: 34, weight: .semibold)).monospacedDigit()
                                     .help(UsageFormatting.exactTokens(total.reportedTokens)).textSelection(.enabled)
-                                if report.source == .local {
-                                    Text(String(localized: "Requests: \(total.records.formatted())")).font(.caption).foregroundStyle(.secondary)
-                                } else if report.source == .combined {
-                                    Text(String(localized: "Recorded requests: \(total.records.formatted())")).font(.caption).foregroundStyle(.secondary)
+                                if report.source != .cloud {
+                                    let requests = total.records.formatted()
+                                    let conversations = report.conversationCount.formatted()
+                                    Text(report.source == .local
+                                         ? String(localized: "Requests: \(requests) · Conversations: \(conversations)")
+                                         : String(localized: "Recorded requests: \(requests) · Conversations: \(conversations)"))
+                                        .font(.caption).foregroundStyle(.secondary)
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }

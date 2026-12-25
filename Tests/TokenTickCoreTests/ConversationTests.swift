@@ -26,6 +26,12 @@ struct ConversationTests {
         }
         let report = try store.overviewReport(period: .week, now: now, timezone: "UTC")
         #expect(report.conversations.count == 10)
+        #expect(report.conversationCount == 101)
+        var agentsOnly = report.query
+        agentsOnly.filters.occurredFrom = now.timeIntervalSince1970 - 10
+        let agents = try store.overviewReport(period: .week, query: agentsOnly)
+        #expect(agents.total?.records == 10)
+        #expect(agents.conversationCount == 0)
         #expect(report.conversations.first?.id == "root")
         #expect(report.conversations.last?.id == "t9")
         let recent = try #require(report.conversations.first)

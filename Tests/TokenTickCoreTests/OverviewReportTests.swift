@@ -10,15 +10,16 @@ struct OverviewReportTests {
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
         try store.pool.write { db in
             try db.execute(sql: """
-                INSERT INTO usage(device,account_id,source_line,rollout_id,model,reasoning_effort,total_tokens,usage_date,source) VALUES
-                    ('local','account-a',1,'one','model-a','high',100,'2026-09-01','local'),
-                    ('remote','account-a',1,'two','model-a','high',200,'2026-09-01','local'),
-                    ('remote','account-b',1,'three','model-b','low',400,'2026-09-01','local'),
-                    ('local',NULL,1,'four','model-c','low',800,'2026-09-01','local');
+                INSERT INTO usage(device,account_id,source_line,rollout_id,thread_id,model,reasoning_effort,total_tokens,usage_date,source) VALUES
+                    ('local','account-a',1,'one','shared','model-a','high',100,'2026-09-01','local'),
+                    ('remote','account-a',1,'two','shared','model-a','high',200,'2026-09-01','local'),
+                    ('remote','account-b',1,'three','other','model-b','low',400,'2026-09-01','local'),
+                    ('local',NULL,1,'four',NULL,'model-c','low',800,'2026-09-01','local');
                 """)
         }
         _ = try store.rebuildStatistics(timezone: "UTC")
         let report = try store.overviewReport(period: .all, now: Date(), timezone: "UTC", account: .account("account-a"))
+        #expect(report.conversationCount == 1)
         #expect(report.total?.totalTokens == 300)
         #expect(report.models.map(\.group) == ["model-a"])
         #expect(report.efforts.map(\.name) == ["high"])
@@ -31,6 +32,7 @@ struct OverviewReportTests {
         #expect(unknown.total?.totalTokens == 800)
         let all = try store.overviewReport(period: .all, now: Date(), timezone: "UTC")
         #expect(all.total?.totalTokens == 1500)
+        #expect(all.conversationCount == 2)
     }
 
     @Test func deviceCostsPartitionKnownAmountsAndKeepUnknownPricing() throws {

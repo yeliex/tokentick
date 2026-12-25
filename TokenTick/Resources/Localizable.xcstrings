@@ -76,9 +76,14 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "本地" } }
       }
     },
-    "Recorded requests: %@": {
+    "Requests: %@ · Conversations: %@": {
       "localizations": {
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已记录 %@ 次请求" } }
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%1$@ 次请求 · %2$@ 个对话" } }
+      }
+    },
+    "Recorded requests: %@ · Conversations: %@": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已记录 %1$@ 次请求 · %2$@ 个对话" } }
       }
     },
     "Usage mode (local)": {

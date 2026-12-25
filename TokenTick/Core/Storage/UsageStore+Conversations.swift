@@ -179,6 +179,12 @@ extension UsageStore {
         // Resolve explicit spawn paths before LIMIT. Missing metadata or unreachable cycles
         // fall back to a standalone task. The path retains ancestors without matching usage.
         let node = "json_object('id',t.thread_id,'title',t.title,'project',t.project_name,'nickname',t.agent_nickname)"
+        // Overview counts main threads with their own usage, even when activity has no timestamp.
+        let count = recent ? """
+            SELECT COUNT(DISTINCT c.group_value) AS total FROM contributions c
+            LEFT JOIN threads t ON t.device=c.device AND t.thread_id=c.group_value
+            WHERE t.parent_thread_id IS NULL
+            """ : "SELECT COUNT(*) AS total FROM roots"
         let rows = try Row.fetchAll(db, sql: """
             WITH RECURSIVE tree(device,id,root,path) AS (
                 SELECT t.device,t.thread_id,t.thread_id,json_array(\(node)) FROM threads t
@@ -203,7 +209,7 @@ extension UsageStore {
                 SELECT p.position,m.device,m.group_value,m.path FROM page p JOIN members m ON m.root IS p.root
                 \(others)
             )
-            SELECT counts.total,p.position,p.device,p.path,c.* FROM (SELECT COUNT(*) AS total FROM roots) counts
+            SELECT counts.total,p.position,p.device,p.path,c.* FROM (\(count)) counts
             LEFT JOIN paths p ON 1 LEFT JOIN contributions c ON c.device=p.device AND c.group_value IS p.group_value
             ORDER BY p.position,c.last_active DESC,p.device!='local',p.device,p.group_value
             """, arguments: arguments)

@@ -36,6 +36,7 @@ The built-in local source performs full log discovery at app startup and on manu
 - Keep unknown models in token totals and expose incomplete pricing. Missing values and zero are different.
 - Use the latest task title and project mapping. Project renames or reassignment update historical grouping without changing tokens or timestamps. Projects with the same resolved name share a group.
 - Resolve projects from Codex's saved projects and explicit task assignments. An arbitrary working-directory basename is not a project. Explicit projectless tasks use the `Chat` group; missing information alone is not proof of projectless status.
+- Overview counts distinct main conversations with their own requests in the selected scope. Subagent requests contribute to the request count but do not increase the conversation count. Combined uses local records for both counts. Cloud omits both.
 - Group explicitly spawned subagents under the parent conversation. Keep each agent's usage attributed to its own task and inherit the parent's project. Show the recorded nickname and a Subagent label in the tree. Forks remain separate conversations.
 
 ## Collection and privacy

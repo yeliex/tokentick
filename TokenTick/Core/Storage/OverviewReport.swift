@@ -53,22 +53,24 @@ public struct OverviewReport: Sendable {
     public let efforts: [OverviewUsageShare]
     public let trend: [OverviewTrendPoint]
     public let conversations: [UsageConversation]
+    public let conversationCount: Int
     public let unknownDateTokens: Int64
     public let hourly: Bool
     public let source: UsageSourceScope
 
     init(query: UsageQuery, total: UsageSummary?, models: [UsageSummary], modes: [OverviewUsageShare],
          apiModes: [OverviewUsageShare], efforts: [OverviewUsageShare], trend: [OverviewTrendPoint],
-         conversations: [UsageConversation], unknownDateTokens: Int64, hourly: Bool, source: UsageSourceScope = .local) {
+         conversations: [UsageConversation], conversationCount: Int = 0, unknownDateTokens: Int64, hourly: Bool, source: UsageSourceScope = .local) {
         self.query = query; self.total = total; self.models = models; self.modes = modes; self.apiModes = apiModes
         self.efforts = efforts; self.trend = trend; self.conversations = conversations
+        self.conversationCount = conversationCount
         self.unknownDateTokens = unknownDateTokens; self.hourly = hourly; self.source = source
     }
 
     /// A changing rolling endpoint does not necessarily change displayed content.
     public func hasSameContent(as other: Self) -> Bool {
         total == other.total && models == other.models && modes == other.modes && apiModes == other.apiModes && efforts == other.efforts && trend == other.trend
-            && conversations == other.conversations && unknownDateTokens == other.unknownDateTokens
+            && conversations == other.conversations && conversationCount == other.conversationCount && unknownDateTokens == other.unknownDateTokens
             && source == other.source && hourly == other.hourly && query.timezone == other.query.timezone
             && query.filters.device == other.query.filters.device
     }
@@ -115,7 +117,7 @@ extension UsageStore {
                 return ($0.group ?? "") < ($1.group ?? "")
             }, modes: local?.modes ?? [], apiModes: local?.apiModes ?? [], efforts: local?.efforts ?? [],
             trend: trend.keys.sorted().compactMap { date in trend[date].map { OverviewTrendPoint(date: date, summary: $0) } },
-            conversations: local?.conversations ?? [], unknownDateTokens: local?.unknownDateTokens ?? 0,
+            conversations: local?.conversations ?? [], conversationCount: local?.conversationCount ?? 0, unknownDateTokens: local?.unknownDateTokens ?? 0,
             hourly: local?.hourly ?? false, source: source)
     }
 
@@ -200,8 +202,8 @@ extension UsageStore {
         let efforts = try shares(effortExpression)
         var recent = query
         recent.limit = 10; recent.offset = 0
-        let conversations = try Self.readConversations(recent, recent: true, timezone: timezone, db: db).rows
+        let conversations = try Self.readConversations(recent, recent: true, timezone: timezone, db: db)
         return OverviewReport(query: query, total: total.rows.first, models: models, modes: modes, apiModes: apiModes, efforts: efforts, trend: trend,
-            conversations: conversations, unknownDateTokens: total.unknownDateTokens, hourly: false)
+            conversations: conversations.rows, conversationCount: conversations.count, unknownDateTokens: total.unknownDateTokens, hourly: false)
     }
 }
