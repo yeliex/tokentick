@@ -30,11 +30,14 @@ struct UsageSummaryInspector: View {
     var body: some View {
         Form {
             Section {
-                Button(String(localized: "Show request records"), action: openRecords)
+                Button(row.summary.skydiveSeconds == nil ? String(localized: "Show request records")
+                       : String(localized: "Show usage records"), action: openRecords)
             }
             Section(String(localized: "Attribution")) {
                 Text(row.detailTitle).font(.headline).textSelection(.enabled)
-                if let thread = row.thread {
+                if let day = row.skydiveDay {
+                    UsageDetailField(String(localized: "Statistics date"), value: day)
+                } else if let thread = row.thread {
                     UsageDetailField(String(localized: "Task ID"), value: thread.id)
                     UsageDetailField(String(localized: "Project"), value: UsageFormatting.project(thread.projectName))
                     UsageDetailField(String(localized: "Last active"), value: UsageFormatting.timestamp(thread.lastActiveAt))
@@ -43,23 +46,34 @@ struct UsageSummaryInspector: View {
             Section(String(localized: "Model breakdown")) {
                 if let modelError { Text(modelError).foregroundStyle(.secondary) }
                 ForEach(models, id: \.group) { model in
-                    LabeledContent(model.group ?? String(localized: "Other"), value: UsageFormatting.tokens(model.totalTokens))
-                        .help(UsageFormatting.exactTokens(model.totalTokens))
+                    LabeledContent(model.group ?? String(localized: "Other")) {
+                        UsageQuantity(tokens: model.reportedTokens, seconds: model.skydiveSeconds)
+                    }
+                    if let estimated = model.skydiveEstimatedSeconds, estimated > 0 {
+                        UsageDetailField(String(localized: "Estimated from activity events"), value: UsageFormatting.duration(estimated))
+                    }
                 }
             }
-            Section(String(localized: "Token breakdown")) {
-                UsageDetailField(String(localized: "Total"), value: UsageFormatting.tokens(row.summary.totalTokens)).help(UsageFormatting.exactTokens(row.summary.totalTokens))
-                UsageDetailField(String(localized: "Input"), value: UsageFormatting.tokens(row.summary.inputTokens)).help(UsageFormatting.exactTokens(row.summary.inputTokens))
-                UsageDetailField(String(localized: "Cache read"), value: UsageFormatting.tokens(row.summary.cachedInputTokens)).help(UsageFormatting.exactTokens(row.summary.cachedInputTokens))
-                UsageDetailField(String(localized: "Cache write"), value: UsageFormatting.tokens(row.summary.cacheWriteInputTokens)).help(UsageFormatting.exactTokens(row.summary.cacheWriteInputTokens))
-                UsageDetailField(String(localized: "Output"), value: UsageFormatting.tokens(row.summary.outputTokens)).help(UsageFormatting.exactTokens(row.summary.outputTokens))
-                UsageDetailField(String(localized: "Reasoning"), value: UsageFormatting.tokens(row.summary.reasoningOutputTokens)).help(UsageFormatting.exactTokens(row.summary.reasoningOutputTokens))
+            if let tokens = row.summary.reportedTokens {
+                Section(String(localized: "Token breakdown")) {
+                    UsageDetailField(String(localized: "Total"), value: UsageFormatting.tokens(tokens)).help(UsageFormatting.exactTokens(tokens))
+                    UsageDetailField(String(localized: "Input"), value: UsageFormatting.tokens(row.summary.inputTokens)).help(UsageFormatting.exactTokens(row.summary.inputTokens))
+                    UsageDetailField(String(localized: "Cache read"), value: UsageFormatting.tokens(row.summary.cachedInputTokens)).help(UsageFormatting.exactTokens(row.summary.cachedInputTokens))
+                    UsageDetailField(String(localized: "Cache write"), value: UsageFormatting.tokens(row.summary.cacheWriteInputTokens)).help(UsageFormatting.exactTokens(row.summary.cacheWriteInputTokens))
+                    UsageDetailField(String(localized: "Output"), value: UsageFormatting.tokens(row.summary.outputTokens)).help(UsageFormatting.exactTokens(row.summary.outputTokens))
+                    UsageDetailField(String(localized: "Reasoning"), value: UsageFormatting.tokens(row.summary.reasoningOutputTokens)).help(UsageFormatting.exactTokens(row.summary.reasoningOutputTokens))
+                }
             }
             Section(String(localized: "Known cost")) {
-                UsageDetailField(String(localized: "Input"), value: UsageFormatting.money(row.summary.inputAmountNanoUSD))
-                UsageDetailField(String(localized: "Cache read"), value: UsageFormatting.money(row.summary.cacheReadAmountNanoUSD))
-                UsageDetailField(String(localized: "Cache write"), value: UsageFormatting.money(row.summary.cacheWriteAmountNanoUSD))
-                UsageDetailField(String(localized: "Output"), value: UsageFormatting.money(row.summary.outputAmountNanoUSD))
+                if row.summary.reportedTokens != nil {
+                    UsageDetailField(String(localized: "Input"), value: UsageFormatting.money(row.summary.inputAmountNanoUSD))
+                    UsageDetailField(String(localized: "Cache read"), value: UsageFormatting.money(row.summary.cacheReadAmountNanoUSD))
+                    UsageDetailField(String(localized: "Cache write"), value: UsageFormatting.money(row.summary.cacheWriteAmountNanoUSD))
+                    UsageDetailField(String(localized: "Output"), value: UsageFormatting.money(row.summary.outputAmountNanoUSD))
+                    if let sky = models.first(where: { $0.skydiveSeconds != nil }) {
+                        UsageDetailField("Skydive", value: UsageFormatting.money(sky.knownAmountNanoUSD))
+                    }
+                }
                 UsageDetailField(String(localized: "Subscription estimate"), value: UsageFormatting.money(row.summary.knownAmountNanoUSD))
                 if let api = row.summary.differingAPIAmount {
                     UsageDetailField(String(localized: "API value"), value: UsageFormatting.money(api))

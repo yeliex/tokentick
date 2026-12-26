@@ -57,6 +57,16 @@ Input includes cache-read/write tokens and output includes reasoning tokens. Pre
 
 Store explicit spawn lineage and agent nickname with task metadata. Resolve a subagent's display title from its parent on the same source, and inherit project changes down the spawn chain, including reassignment to Chat or clearing a project. Read the current desktop project settings from SQLite when available, with the earlier JSON snapshot as a fallback. An owner-scoped root hint requires an unambiguous match to a saved project.
 
+### `skydive_activity` and `skydive_tasks`
+
+Read Skydive's hourly `activeSeconds` and project only task identifiers, timestamps and occupied event seconds from the source databases. The native reader and SSH Node query share SQLite projections for the original tables and retention views. The built-in Mac source also watches existing Skydive data directories. Directory imports are confined to the selected root. Connection tests do not collect activity.
+
+Each pass checks the available native hours, source time zone, speed settings and task database identities, sizes and modification times, including write-ahead logs. When those inputs match the last successful scan, skip reading and transferring task history. A change requires reading the task stores together because they can share event seconds. Commit the fingerprint in `app_metadata` with the activity, scoped to the device and source revision.
+
+Use the source time zone to interpret local hours. Deduplicate `command`, `command_result` and `reasoning` seconds across task stores. Fill gaps of at most five seconds within a source day, splitting intervals at hour boundaries. Only use this estimate for hours without recorded time. Upsert by device and hour start, retaining the first account attribution. A native sample supersedes the estimate for that hour, even when smaller. Task timings describe tasks created during the hour and do not determine its cost.
+
+Resolve the speed from a single recognized model option. Calculate full USD per minute × seconds ÷ 60 with Decimal and round once per hour to integer nanoUSD. Preserve the known speed on later reads. Merge activity with token summaries before pagination and include the same cost in both estimates. Use the hour start for cycle membership. Query-only group keys use device and statistics day. Negative detail row keys keep activity separate from Codex request IDs. No task, turn or response is added to the Codex logs or token statistics.
+
 ### `scan_files`
 
 `rollout_id` is the stable logical source key. The primary key is `(device, rollout_id)` so a copy on one device cannot suppress another copy's appended tail. `source_revision` invalidates checkpoints when a connection changes its source. `thread_id`, `file_name`, and `current_path` identify the task and latest location. `scanned_line` and `scanned_offset` record committed complete lines and decompressed byte position; `last_scanned_at` records the last scan.

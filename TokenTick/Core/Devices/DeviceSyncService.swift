@@ -184,6 +184,25 @@ public struct DeviceSyncService: Sendable {
             maximumBytesPerPass: device.id == "local" ? .max : 64 * 1_024 * 1_024,
             preferIncrementalManifest: !refreshMetadata, selectedDirectories: directories)
             .scan(source: source, resolveAccount: resolveAccount, onProgress: onProgress)
+        do {
+            let previous = try store.skydiveFingerprint(device: device.id, sourceRevision: device.sourceRevision)
+            let snapshot = try await source.skydive(previous: previous)
+            if !snapshot.hours.isEmpty {
+                if let resolveAccount, report.accountLookup == nil,
+                   try store.hasNewSkydiveHours(snapshot, device: device.id) {
+                    do { report.accountLookup = .success(try await resolveAccount()) }
+                    catch {
+                        try Task.checkCancellation()
+                        report.accountLookup = .failure(error)
+                    }
+                }
+                report.skydiveChanged = try store.saveSkydive(snapshot, device: device.id,
+                    accountID: (try? report.accountLookup?.get())?.id, sourceRevision: device.sourceRevision)
+            }
+        } catch {
+            try Task.checkCancellation()
+            report.addIssue("skydive", ScanIssue(fileName: "Skydive", line: nil, message: error.localizedDescription))
+        }
         if device.id != "local", case .failure(let error) = report.accountLookup {
             report.addIssue("account", ScanIssue(fileName: root, line: nil, message: error.localizedDescription))
         }

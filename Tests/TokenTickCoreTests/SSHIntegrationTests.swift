@@ -120,5 +120,24 @@ struct SSHIntegrationTests {
         await #expect(throws: DeviceSourceFailure.missingDirectory) { try await service.test(missingDirectory) }
         await #expect(throws: DeviceSourceFailure.missingDirectory) { try await service.synchronize(missingDirectory) }
         #expect(try store.usageRecords().rows.count == 3)
+
+        // A Skydive-only change must refresh the device even with unchanged rollouts and no CLI.
+        try await node(#"""
+        const fs = require('node:fs'), { DatabaseSync } = require('node:sqlite');
+        const dir = '/root/.codex/skydive/tasks/profile/store';
+        fs.mkdirSync(dir, {recursive: true});
+        fs.mkdirSync('/root/.codex/skydive/LocalInputStatistics');
+        fs.writeFileSync('/root/.codex/skydive/LocalInputStatistics/activity.sqlite3', 'unavailable');
+        const db = new DatabaseSync(dir+'/primary.sqlite3');
+        db.exec("CREATE TABLE history_items(kind TEXT,created REAL); INSERT INTO history_items VALUES ('command',100),('reasoning',101)");
+        db.close();
+        """#)
+        let activity = try await service.synchronize(device)
+        #expect(activity.dataChanged && activity.scan?.skydiveChanged == true)
+        let record = try #require(try store.usageRecords().rows.first { $0.skydiveSeconds != nil })
+        #expect(record.skydiveSeconds == 2 && record.skydiveEstimated && record.device == device.id)
+        #expect(record.accountID == nil && record.knownAmountNanoUSD == nil)
+        let repeated = try await service.synchronize(device)
+        #expect(!repeated.dataChanged && repeated.scan?.skydiveChanged == false)
     }
 }

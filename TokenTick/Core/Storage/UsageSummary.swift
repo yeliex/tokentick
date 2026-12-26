@@ -21,6 +21,8 @@ public struct UsageSummary: Codable, Sendable, Equatable {
     public let unpricedTokens: Int64
     public let unpricedRecords: Int
     public let unattributedTokens: Int64
+    public internal(set) var skydiveSeconds: Double? = nil
+    public internal(set) var skydiveEstimatedSeconds: Double? = nil
     public var reportedTokens: Int64? {
         totalTokens == 0 && records == 0 ? nil : totalTokens
     }
@@ -31,6 +33,7 @@ public struct UsageSummary: Codable, Sendable, Equatable {
         case inputAmountNanoUSD, outputAmountNanoUSD, cacheReadAmountNanoUSD, cacheWriteAmountNanoUSD
         case completeAmountNanoUSD, unpricedRecords, unattributedTokens
         case apiKnownAmountNanoUSD, apiUnpricedRecords
+        case skydiveSeconds, skydiveEstimatedSeconds
     }
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -53,6 +56,8 @@ public struct UsageSummary: Codable, Sendable, Equatable {
         try values.encode(unpricedTokens, forKey: .unpricedTokens)
         try values.encode(unpricedRecords, forKey: .unpricedRecords)
         try values.encode(unattributedTokens, forKey: .unattributedTokens)
+        try values.encodeIfPresent(skydiveSeconds, forKey: .skydiveSeconds)
+        try values.encodeIfPresent(skydiveEstimatedSeconds, forKey: .skydiveEstimatedSeconds)
     }
 }
 
@@ -68,6 +73,10 @@ extension UsageSummary {
             }
             return total
         }
+        func seconds(_ field: KeyPath<Self, Double?>) -> Double? {
+            let values = summaries.compactMap { $0[keyPath: field] }
+            return values.isEmpty ? nil : values.reduce(0, +)
+        }
         return Self(group: group, records: summaries.reduce(0) { $0 + $1.records },
             totalTokens: summaries.reduce(0) { $0 + $1.totalTokens },
             inputTokens: sum(\.inputTokens), outputTokens: sum(\.outputTokens),
@@ -80,7 +89,8 @@ extension UsageSummary {
             completeAmountNanoUSD: sum(\.completeAmountNanoUSD),
             unpricedTokens: summaries.reduce(0) { $0 + $1.unpricedTokens },
             unpricedRecords: summaries.reduce(0) { $0 + $1.unpricedRecords },
-            unattributedTokens: summaries.reduce(0) { $0 + $1.unattributedTokens })
+            unattributedTokens: summaries.reduce(0) { $0 + $1.unattributedTokens },
+            skydiveSeconds: seconds(\.skydiveSeconds), skydiveEstimatedSeconds: seconds(\.skydiveEstimatedSeconds))
     }
 
     public static func combinedEstimate(local: Int64?, cloudAmount: Int64?) -> Int64? {
@@ -106,7 +116,8 @@ extension UsageSummary {
             completeAmountNanoUSD: nil,
             unpricedTokens: local?.unpricedTokens ?? 0,
             unpricedRecords: local?.unpricedRecords ?? 0,
-            unattributedTokens: local?.unattributedTokens ?? 0)
+            unattributedTokens: local?.unattributedTokens ?? 0,
+            skydiveSeconds: local?.skydiveSeconds, skydiveEstimatedSeconds: local?.skydiveEstimatedSeconds)
     }
 
     init(row: Row) {
@@ -118,6 +129,7 @@ extension UsageSummary {
             inputAmountNanoUSD: row["input_amount"], outputAmountNanoUSD: row["output_amount"],
             cacheReadAmountNanoUSD: row["cache_read_amount"], cacheWriteAmountNanoUSD: row["cache_write_amount"],
             completeAmountNanoUSD: row["complete_amount"], unpricedTokens: row["unpriced_tokens"],
-            unpricedRecords: row["unpriced_records"], unattributedTokens: row["unattributed_tokens"])
+            unpricedRecords: row["unpriced_records"], unattributedTokens: row["unattributed_tokens"],
+            skydiveSeconds: row["skydive_seconds"], skydiveEstimatedSeconds: row["skydive_estimated_seconds"])
     }
 }

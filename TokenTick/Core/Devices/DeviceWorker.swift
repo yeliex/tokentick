@@ -5,6 +5,7 @@ import Darwin
 public enum DeviceWorker {
     enum Operation: Codable, Sendable {
         case probe, manifest, account
+        case skydive(String?)
         case selectedManifest([String])
         case traceFiles
         case tracePage(file: String, cursor: CodexFastEvidence.Cursor?)
@@ -20,6 +21,7 @@ public enum DeviceWorker {
     enum Reply: Codable, Sendable {
         case root(String), manifest(DeviceSourceManifest), bytes(Data), failure(DeviceSourceFailure), catalog(DeviceCatalogPage)
         case account(DeviceAccount)
+        case skydive(SkydiveSnapshot)
         case traceFiles([String]), tracePage(DeviceTracePage)
     }
 
@@ -95,6 +97,7 @@ public enum DeviceWorker {
         case .traceFiles: return .traceFiles(try DeviceTracePage.files(root: root))
         case .tracePage(let file, let cursor): return .tracePage(try DeviceTracePage.read(root: root, file: file, previous: cursor))
         case .account: return .account(try DeviceAccount.read(root: root))
+        case .skydive(let previous): return .skydive(try SkydiveSource.read(root: root, home: nil, previous: previous))
         case .catalog(let after): return .catalog(try DeviceCatalogPage.read(root: root, after: after))
         case .probe:
             // Test access to exactly the selected directory, without requiring a Codex layout.
@@ -187,7 +190,7 @@ public enum DeviceWorker {
         return resolved
     }
 
-    private static func describe(_ url: URL, path: String) throws -> DeviceSourceFile {
+    static func describe(_ url: URL, path: String) throws -> DeviceSourceFile {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               let size = attributes[.size] as? NSNumber, let modified = attributes[.modificationDate] as? Date,

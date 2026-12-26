@@ -10,6 +10,7 @@ struct SSHMetadataQuery: Sendable {
         var includeDesktop = true
         var file: String? = nil
         var cursor: Cursor? = nil
+        var fingerprint: String? = nil
 
         struct Cursor: Encodable {
             let inode: String
@@ -111,6 +112,10 @@ struct SSHMetadataQuery: Sendable {
         input.append(try JSONEncoder().encode(request))
         input.append(Data(";\nconst tracePageSQL = ".utf8))
         input.append(try JSONEncoder().encode(DeviceTracePage.pageSQL))
+        if request.operation == "skydive" {
+            input.append(Data(";\nconst skydiveSQL = ".utf8))
+            input.append(try JSONEncoder().encode(SkydiveSource.sql))
+        }
         input.append(Data(";\n".utf8))
         input.append(try Data(contentsOf: script))
         return input

@@ -3,6 +3,7 @@
 A native macOS app and CLI for tracking **Codex usage limits, token usage, estimated API costs, and local storage**. A Codex-focused alternative to [CodexBar](https://github.com/steipete/CodexBar) and [ccusage](https://ccusage.com/guide/).
 
 - Explore usage by day, task, project, and model.
+- Track Skydive active time and cost. Recent conversations and the task list show one Skydive entry per device per day. Open the entry to see hourly details.
 - Expand a conversation to compare its own usage with each subagent. Open request records directly from Overview or Usage details.
 - Monitor current limits and review completed weekly windows.
 - Get system notifications when limits reset, with optional confetti or fireworks.
@@ -107,6 +108,12 @@ TokenTick prefers the Codex CLI bundled with Codex.app or ChatGPT.app over stand
 TokenTick does not load local shell startup files. Use absolute executable paths in SSH `ProxyCommand` settings, such as `/opt/homebrew/bin/cloudflared` for a Homebrew installation on Apple Silicon.
 
 Overview groups usage across devices by account. Filter by account in Overview or by device in usage details. When removing a connection, choose whether to keep its collected history. Account limits and storage information remain specific to your local device.
+
+## Skydive
+
+TokenTick reads Skydive activity on this Mac and connected devices, including Windows over SSH. It uses recorded active seconds when available and estimates missing hours from local activity events. macOS can give the app and the CLI different access to Skydive's activity database. Check the source in the hourly details. If recorded time becomes available later, it replaces the estimate. Devices without accessible local evidence contribute no Skydive usage.
+
+The full rates are $2 per active minute for Default and $20 for Fastest, prorated by the second. If the speed is unknown, the time is visible without a cost. Both subscription and API totals include the same time charge once. Skydive has no separate API price and adds no tokens or requests.
 
 ## Cloud usage
 

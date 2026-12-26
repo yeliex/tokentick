@@ -38,6 +38,7 @@ struct UsageDisplayRow: Identifiable, Sendable, Equatable {
     }
 
     var isBranch: Bool { kind == .node && conversation?.children.isEmpty == false }
+    var skydiveDay: String? { conversation?.skydiveDay }
     var isRemainder: Bool { if case .remaining = kind { true } else { false } }
     fileprivate var disclosureID: String { isRemainder ? parentID ?? id : id }
 
@@ -121,6 +122,7 @@ struct ConversationLabel: View {
     private var expanded: Bool { expansion.count(row, initialCount: initialCount) > 0 }
 
     private var subtitle: String? {
+        if let day = row.skydiveDay { return day }
         if case .remaining(let count) = row.kind {
             return count > 10 ? String(localized: "Show 10 more") : String(localized: "Show all")
         }
@@ -211,8 +213,9 @@ struct UsageTableView: View {
                         }.buttonStyle(.plain).padding(.vertical, 3).help(row.title)
                     }
                 }.width(min: 130, ideal: 200)
-                TableColumn("Tokens") { row in TokenText(value: row.summary.totalTokens).monospacedDigit() }
-                    .width(86)
+                TableColumn(rows.contains { $0.summary.skydiveSeconds != nil } ? String(localized: "Usage") : "Tokens") { row in
+                    UsageQuantity(tokens: row.summary.reportedTokens, seconds: row.summary.skydiveSeconds)
+                }.width(86)
                 TableColumn(String(localized: "Subscription estimate")) { row in Text(UsageFormatting.money(row.summary.knownAmountNanoUSD)).monospacedDigit() }
                     .width(126)
                 if rows.contains(where: { $0.conversation?.showsAPIValue ?? ($0.summary.differingAPIAmount != nil) }) {
@@ -220,8 +223,9 @@ struct UsageTableView: View {
                         if let api = row.summary.differingAPIAmount { Text(UsageFormatting.money(api)).monospacedDigit() }
                     }.width(96)
                 }
-                TableColumn(String(localized: "Requests")) { row in Text(row.summary.records.formatted()).monospacedDigit() }
-                    .width(76)
+                TableColumn(String(localized: "Requests")) { row in
+                    Text(row.summary.reportedTokens == nil ? "—" : row.summary.records.formatted()).monospacedDigit()
+                }.width(76)
 
                 TableColumn(String(localized: "Details")) { row in
                     if !row.isRemainder {

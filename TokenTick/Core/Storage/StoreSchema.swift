@@ -2,7 +2,8 @@ import Foundation
 import GRDB
 
 enum StoreSchema {
-    static let tables = ["threads", "scan_files", "prices", "usage", "statistics", "weekly_limit_cycles", "cloud_usage"]
+    static let tables = ["threads", "scan_files", "prices", "usage", "statistics", "weekly_limit_cycles", "cloud_usage",
+                         "skydive_activity", "skydive_tasks"]
 
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -272,6 +273,31 @@ enum StoreSchema {
                     PRIMARY KEY (account_id, utc_date)
                 ) WITHOUT ROWID;
                 CREATE INDEX cloud_usage_date ON cloud_usage(utc_date DESC, account_id);
+                """)
+        }
+        migrator.registerMigration("skydive.2") { db in
+            try db.execute(sql: """
+                CREATE TABLE skydive_activity (
+                    id INTEGER PRIMARY KEY,
+                    device TEXT NOT NULL,
+                    account_id TEXT,
+                    occurred_at REAL NOT NULL,
+                    seconds REAL NOT NULL CHECK(seconds > 0),
+                    estimated INTEGER NOT NULL CHECK(estimated IN (0,1)),
+                    speed TEXT,
+                    amount INTEGER,
+                    UNIQUE(device, occurred_at)
+                );
+                CREATE TABLE skydive_tasks (
+                    device TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    account_id TEXT,
+                    created REAL NOT NULL,
+                    last_activity REAL NOT NULL,
+                    PRIMARY KEY(device, task_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX skydive_tasks_created ON skydive_tasks(device,account_id,created);
+                CREATE INDEX skydive_tasks_active ON skydive_tasks(device,account_id,last_activity);
                 """)
         }
         return migrator

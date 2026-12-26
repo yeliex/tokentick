@@ -15,6 +15,10 @@ enum UsageFormatting {
         value.map { $0.formatted(.number.notation(.compactName).precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))) } ?? "—"
     }
     static func exactTokens(_ value: Int64?) -> String { value.map { $0.formatted() } ?? String(localized: "Unknown") }
+    static func duration(_ seconds: Double) -> String {
+        Duration.seconds(seconds).formatted(.units(width: .narrow, maximumUnitCount: 2,
+            fractionalPart: seconds < 1 ? .show(length: 2) : .hide))
+    }
     static func money(_ value: Int64?) -> String {
         guard let value else { return "—" }
         let formatter = NumberFormatter()
@@ -49,6 +53,23 @@ struct TokenText: View {
     }
 }
 
+struct UsageQuantity: View {
+    let tokens: Int64?
+    let seconds: Double?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if tokens != nil || seconds == nil {
+                TokenText(value: tokens)
+            }
+            if let seconds {
+                Text(UsageFormatting.duration(seconds))
+                    .help(String(localized: "Skydive activity"))
+            }
+        }.monospacedDigit().lineLimit(1)
+    }
+}
+
 struct APIAmountNote: View {
     let estimate: Int64?
     let api: Int64?
@@ -74,7 +95,7 @@ struct PricingEstimateLabel: View {
             Subscription usage has no long-context surcharge from October 12, 2026 onward.
 
             In testing, GPT-6.2 Astra showed no reduction in subscription allowance usage compared with GPT-6 Astra.
-            """)
+            """) + "\n\n" + String(localized: "Both estimates include Skydive at its per-minute list price, calculated by the second.")
         HStack(spacing: 4) {
             Text(title)
             Button { showsNotes.toggle() } label: {

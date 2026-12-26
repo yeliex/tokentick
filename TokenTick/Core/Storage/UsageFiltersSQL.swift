@@ -21,7 +21,8 @@ struct UsageFiltersSQL {
             }
         }
         if let through = filters.throughRecordID {
-            parts.append("u.id <= :through_record")
+            // Hourly Skydive rows use negated IDs, so a newer hour has a smaller ID.
+            parts.append(through < 0 ? "u.id BETWEEN :through_record AND -1" : "u.id BETWEEN 0 AND :through_record")
             values += ["through_record": through]
         }
         if let members = filters.conversationMembers {
@@ -38,14 +39,19 @@ struct UsageFiltersSQL {
         }
         if !filters.search.isEmpty {
             parts.append("""
-                (tokentick_contains(u.thread_id, :filter_search)
+                CASE WHEN u.id<0 THEN tokentick_contains(u.model, :filter_search) OR EXISTS (
+                    SELECT 1 FROM skydive_tasks s WHERE s.device=u.device AND s.account_id IS u.account_id
+                        AND s.created>=u.occurred_at AND s.created<u.occurred_at+3600
+                        AND tokentick_contains(s.task_id, :filter_search))
+                ELSE tokentick_contains(u.thread_id, :filter_search)
                  OR tokentick_contains(t.agent_nickname, :filter_search)
                  OR (u.device, u.thread_id) IN (
                     WITH RECURSIVE matches(device,id) AS (
                         SELECT device,thread_id FROM threads WHERE tokentick_contains(title, :filter_search)
                         UNION
                         SELECT t.device,t.thread_id FROM threads t JOIN matches m ON t.device=m.device AND t.parent_thread_id=m.id
-                    ) SELECT device,id FROM matches))
+                    ) SELECT device,id FROM matches)
+                END
                 """)
             values += ["filter_search": filters.search]
         }

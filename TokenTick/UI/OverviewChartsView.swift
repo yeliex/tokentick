@@ -53,11 +53,11 @@ struct OverviewChartsView: View {
                 HStack {
                     if let selected {
                         let date = UsageFormatting.timestamp(selected.date.timeIntervalSince1970, timezone: calendar.timeZone)
-                        let tokens = selected.summary.reportedTokens != nil || source != .cloud
-                            ? UsageFormatting.tokens(selected.summary.reportedTokens) + " Tokens" : nil
+                        let tokens = selected.summary.reportedTokens.map { UsageFormatting.tokens($0) + " Tokens" }
+                        let duration = selected.summary.skydiveSeconds.map { "Skydive · " + UsageFormatting.duration($0) }
                         let cost = selected.summary.knownAmountNanoUSD != nil || source != .cloud
                             ? UsageFormatting.money(selected.summary.knownAmountNanoUSD) : nil
-                        Text([date, tokens, cost].compactMap { $0 }.joined(separator: " · "))
+                        Text([date, tokens, duration, cost].compactMap { $0 }.joined(separator: " · "))
                         APIAmountNote(estimate: selected.summary.knownAmountNanoUSD, api: selected.summary.apiKnownAmountNanoUSD)
                     } else { Text(hasTokens ? "Tokens / $" : "$").foregroundStyle(.secondary) }
                 }.font(.caption).monospacedDigit().frame(height: 18)
@@ -137,7 +137,11 @@ struct OverviewChartsView: View {
                 .accessibilityRepresentation {
                     VStack {
                         ForEach(points) { point in
-                            Text("\(UsageFormatting.timestamp(point.date.timeIntervalSince1970, timezone: calendar.timeZone)): \(UsageFormatting.exactTokens(point.summary.reportedTokens)) Tokens, \(UsageFormatting.money(point.summary.knownAmountNanoUSD))")
+                            let date = UsageFormatting.timestamp(point.date.timeIntervalSince1970, timezone: calendar.timeZone)
+                            let tokens = point.summary.reportedTokens.map { UsageFormatting.exactTokens($0) + " Tokens" }
+                            let duration = point.summary.skydiveSeconds.map { "Skydive " + UsageFormatting.duration($0) }
+                            Text([date, tokens, duration, UsageFormatting.money(point.summary.knownAmountNanoUSD)]
+                                .compactMap { $0 }.joined(separator: ", "))
                         }
                     }.accessibilityElement(children: .contain)
                 }
@@ -337,8 +341,11 @@ struct ModelUsageView: View {
     private func shareList(_ items: [OverviewUsageShare], title: String, ring: Int) -> some View {
         let total = shareTotal(items, ring: ring)
         let modelsWithoutTokens = ring == 0 ? Set(models.filter { $0.reportedTokens == nil }.map { $0.group ?? "unknown" }) : []
+        let skydive = ring == 0 ? models.first { $0.skydiveSeconds != nil } : nil
         let hidesMissing = source != .local && ring == 0
-        let entries = items.enumerated().filter { !hidesMissing || metric == .tokens || amount($0.element) != nil }
+        let entries = items.enumerated().filter {
+            !hidesMissing || metric == .tokens || amount($0.element) != nil || $0.element.name == skydive?.group
+        }
         return VStack(alignment: .leading, spacing: 5) {
             Text(title).fontWeight(.medium).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.bottom, 3)
             ScrollView(.vertical) {
@@ -346,8 +353,9 @@ struct ModelUsageView: View {
                     ForEach(entries, id: \.element.id) { index, item in
                         let selected = hovered == SliceID(ring: ring, name: item.name)
                         let tokens: Int64? = modelsWithoutTokens.contains(item.name) ? nil : item.tokens
-                        let showsShare = total > 0 && (metric != .tokens || tokens != nil)
+                        let seconds = item.name == skydive?.group ? skydive?.skydiveSeconds : nil
                         let estimate = amount(item)
+                        let showsShare = total > 0 && (metric == .tokens ? tokens != nil : estimate != nil)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Circle().fill(color(item, index: index, ring: ring)).frame(width: 6, height: 6)
@@ -359,9 +367,11 @@ struct ModelUsageView: View {
                                 }
                             }
                             HStack(spacing: 5) {
-                                if estimate != nil || !hidesMissing { Text(UsageFormatting.money(estimate)) }
-                                if (estimate != nil && tokens != nil) || !hidesMissing { Text("·") }
-                                if tokens != nil || !hidesMissing {
+                                if estimate != nil || !hidesMissing || seconds != nil { Text(UsageFormatting.money(estimate)) }
+                                if (estimate != nil && tokens != nil) || !hidesMissing || seconds != nil { Text("·") }
+                                if let seconds {
+                                    Text(UsageFormatting.duration(seconds))
+                                } else if tokens != nil || !hidesMissing {
                                     Text(UsageFormatting.tokens(tokens) + " Tokens").help(UsageFormatting.exactTokens(tokens))
                                 }
                             }.foregroundStyle(.secondary).lineLimit(1).padding(.leading, 12)

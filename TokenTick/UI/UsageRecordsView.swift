@@ -20,6 +20,7 @@ struct UsageRecordsView: View {
     }
     var onClose: () -> Void
     @State private var records: [UsageRecord] = []
+    @State private var skydiveDaySummary: UsageSummary?
     @State private var selectedRecord: UsageRecord?
     @State private var page = 0
     @State private var hasMore = false
@@ -28,15 +29,19 @@ struct UsageRecordsView: View {
 
     var body: some View {
         let title = destination.row.detailTitle
-        let summary = destination.row.summary
+        let summary = skydiveDaySummary ?? destination.row.summary
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
                     HStack(spacing: 12) {
-                        Text(String(localized: "Request records"))
-                        Text(String(localized: "Requests: \(summary.records.formatted())"))
-                        Text(verbatim: "\(UsageFormatting.tokens(summary.totalTokens)) Tokens")
+                        if let day = destination.row.skydiveDay { Text(day) }
+                        if summary.skydiveSeconds == nil { Text(String(localized: "Request records")) }
+                        if let tokens = summary.reportedTokens {
+                            Text(String(localized: "Requests: \(summary.records.formatted())"))
+                            Text(verbatim: "\(UsageFormatting.tokens(tokens)) Tokens")
+                        }
+                        if let seconds = summary.skydiveSeconds { Text(UsageFormatting.duration(seconds)) }
                         Text(UsageFormatting.money(summary.knownAmountNanoUSD))
                         APIAmountNote(estimate: summary.knownAmountNanoUSD, api: summary.apiKnownAmountNanoUSD)
                     }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -67,8 +72,9 @@ struct UsageRecordsView: View {
                                 }
                             }
                         }.width(min: 125, ideal: 145, max: 155)
-                        TableColumn("Tokens") { row in TokenText(value: row.totalTokens).monospacedDigit() }
-                            .width(72)
+                        TableColumn(summary.skydiveSeconds == nil ? "Tokens" : String(localized: "Usage")) { row in
+                            UsageQuantity(tokens: row.skydiveSeconds == nil ? row.totalTokens : nil, seconds: row.skydiveSeconds)
+                        }.width(summary.skydiveSeconds == nil ? 72 : 86)
                         TableColumn(String(localized: "Subscription estimate")) { row in Text(UsageFormatting.money(row.knownAmountNanoUSD)).monospacedDigit() }
                             .width(119)
                         if records.contains(where: { $0.differingAPIAmount != nil }) {
@@ -103,12 +109,16 @@ struct UsageRecordsView: View {
         .sheet(item: $selectedRecord) { record in
             VStack(spacing: 0) {
                 HStack {
-                    Text(String(localized: "Request details")).font(.headline)
+                    Text(record.skydiveSeconds == nil ? String(localized: "Request details") : "Skydive").font(.headline)
                     Spacer()
                     Button(String(localized: "Close")) { selectedRecord = nil }.keyboardShortcut(.cancelAction)
                 }.padding(20)
                 Divider()
-                UsageRecordDetail(record: record, timezone: timezone)
+                if let seconds = record.skydiveSeconds {
+                    SkydiveRecordDetail(record: record, seconds: seconds, timezone: timezone)
+                } else {
+                    UsageRecordDetail(record: record, timezone: timezone)
+                }
             }.frame(width: 600, height: 580)
         }
         .task(id: page) {
@@ -125,6 +135,7 @@ struct UsageRecordsView: View {
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled else { return }
                 if records != result.rows { records = result.rows }; hasMore = result.hasMore
+                skydiveDaySummary = result.skydiveDaySummary
             } catch {
                 guard !Task.isCancelled else { return }
                 AppTelemetry.capture(error, operation: "records.query")
@@ -133,6 +144,48 @@ struct UsageRecordsView: View {
             loading = false
         }
         .onChange(of: page) { loading = true; records = [] }
+    }
+}
+
+private struct SkydiveRecordDetail: View {
+    @Environment(ApplicationModel.self) private var app
+    let record: UsageRecord
+    let seconds: Double
+    let timezone: TimeZone
+
+    var body: some View {
+        Form {
+            Section(String(localized: "Usage")) {
+                UsageDetailField(String(localized: "Usage time"), value: UsageFormatting.timestamp(record.occurredAt, timezone: timezone))
+                UsageDetailField(String(localized: "Device"), value: app.devices.name(record.device))
+                UsageDetailField(String(localized: "Account"), value: record.accountID ?? String(localized: "Unknown"))
+                UsageDetailField(String(localized: "Active time"), value: Duration.seconds(seconds)
+                    .formatted(.units(allowed: [.seconds], fractionalPart: .init(lengthLimits: 0...3))))
+                UsageDetailField(String(localized: "Source"), value: record.skydiveEstimated
+                    ? String(localized: "Estimated from activity events") : String(localized: "Local activity statistics"))
+            }
+            Section(String(localized: "Estimated cost")) {
+                let speed = switch record.pricingTier {
+                case "default": String(localized: "Default")
+                case "fastest": String(localized: "Fastest")
+                default: String(localized: "Unknown")
+                }
+                UsageDetailField(String(localized: "Model speed"), value: speed)
+                UsageDetailField(String(localized: "Price per minute"), value: record.skydivePricePerMinute.map { "$\($0)" } ?? "—")
+                UsageDetailField(String(localized: "Total"), value: UsageFormatting.exactMoney(record.knownAmountNanoUSD))
+            }
+            if !record.skydiveTasks.isEmpty {
+                Section(String(localized: "Related tasks")) {
+                    ForEach(record.skydiveTasks) { task in
+                        VStack(alignment: .leading, spacing: 4) {
+                            UsageDetailField(String(localized: "Task ID"), value: task.id)
+                            UsageDetailField(String(localized: "Created"), value: UsageFormatting.timestamp(task.created, timezone: timezone))
+                            UsageDetailField(String(localized: "Last active"), value: UsageFormatting.timestamp(task.lastActivity, timezone: timezone))
+                        }
+                    }
+                }
+            }
+        }.formStyle(.grouped).scrollContentBackground(.hidden).textSelection(.enabled)
     }
 }
 

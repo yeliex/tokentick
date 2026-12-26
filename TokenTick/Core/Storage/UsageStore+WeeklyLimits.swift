@@ -67,17 +67,9 @@ extension UsageStore {
             StatisticsSQL.prepare(db, timezone: .gmt)
             // Match history's turn attribution, including responses that arrive after their turn's cycle.
             let row = try Row.fetchOne(db, sql: """
-                WITH turns AS MATERIALIZED (
-                    SELECT turn_key,MIN(turn_started_at) AS started FROM usage
-                    WHERE turn_key IS NOT NULL GROUP BY turn_key
-                )
-                SELECT COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0) AS tokens,
-                    CASE WHEN COUNT(*)=COUNT(u.amount) THEN SUM(u.amount) END AS amount,
-                    SUM(tokentick_known_amount(u.input_amount,u.output_amount,u.cache_read_amount,u.cache_write_amount,u.amount)) AS known,
-                    SUM(tokentick_known_amount(u.api_input_amount,u.api_output_amount,u.api_cache_read_amount,u.api_cache_write_amount,u.api_amount)) AS api_known_amount
-                FROM usage u LEFT JOIN turns t ON t.turn_key=u.turn_key
-                WHERE u.source='local' AND u.account_id=?
-                    AND COALESCE(t.started,u.occurred_at)>=? AND COALESCE(t.started,u.occurred_at)<?
+                \(Self.cycleFacts)
+                SELECT \(Self.cycleTotals) FROM facts f
+                WHERE f.account_id=? AND f.cycle_time>=? AND f.cycle_time<?
                 """, arguments: [accountID,cycle.startedAt,resetsAt])!
             try Task.checkCancellation()
             let window = WeeklyLimitWindow(id: "current:" + accountID, accountID: accountID, limitID: "codex",

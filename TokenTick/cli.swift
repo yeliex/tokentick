@@ -23,6 +23,7 @@ struct TokenTickCommand {
                 else {
                     print("Discovered \(report.discoveredFiles) files; scanned \(report.scannedFiles), unchanged \(report.unchangedFiles).")
                     print("Inserted \(report.insertedRequests) usage events; updated identities/attribution \(report.upgradedRequests), duplicates \(report.duplicateRequests), inherited events \(report.inheritedEvents).")
+                    if report.skydiveChanged { print("Updated Skydive activity.") }
                     for issue in report.issues {
                         print("\(issue.fileName)\(issue.line.map { ":\($0)" } ?? ""): \(issue.message)")
                     }
@@ -43,10 +44,12 @@ struct TokenTickCommand {
                 else if report.rows.isEmpty { print("No usage in the selected range.") }
                 else {
                     print("Timezone: \(report.timezone); tokens with unknown dates: \(report.unknownDateTokens)")
-                    print("Group\tRecords\tTokens\tKnown USD\tUnpriced tokens")
+                    let hasActivity = report.rows.contains { $0.skydiveSeconds != nil }
+                    print("Group\tRecords\tTokens\tKnown USD\tUnpriced tokens" + (hasActivity ? "\tSkydive seconds" : ""))
                     for item in report.rows {
                         let amount = item.knownAmountNanoUSD.map { NSDecimalNumber(decimal: Decimal($0) / Decimal(1_000_000_000)).stringValue } ?? "Unknown"
-                        print("\(item.group ?? (options.grouping == .total ? "Total" : "Unknown"))\t\(item.records)\t\(item.totalTokens)\t\(amount)\t\(item.unpricedTokens)")
+                        let activity = hasActivity ? "\t" + (item.skydiveSeconds.map { String($0) } ?? "") : ""
+                        print("\(item.group ?? (options.grouping == .total ? "Total" : "Unknown"))\t\(item.records)\t\(item.totalTokens)\t\(amount)\t\(item.unpricedTokens)\(activity)")
                     }
                 }
             case "records":
@@ -217,7 +220,7 @@ struct TokenTickCommand {
 
     Usage: tokentick <command> [options]
 
-      scan          Collect sessions and archived_sessions incrementally (including .jsonl.zst)
+      scan          Collect sessions and archived_sessions (including .jsonl.zst) and Skydive activity
       sync          Sync sources and statistics; --scope all|local|prices|api|remote
       usage         Query usage; --group total|day|thread|project|model, --limit 100
       records       Read paginated usage events and source evidence (JSON)

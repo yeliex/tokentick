@@ -39,7 +39,7 @@ struct OverviewView: View {
                 } else if let report, let total = report.total {
                     VStack(alignment: .leading, spacing: 22) {
                     HStack(alignment: .top, spacing: 18) {
-                        if report.source != .cloud || total.reportedTokens != nil {
+                        if total.reportedTokens != nil {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Tokens").font(.callout).foregroundStyle(.secondary)
                                 Text(UsageFormatting.tokens(total.reportedTokens)).font(.system(size: 34, weight: .semibold)).monospacedDigit()
@@ -73,7 +73,7 @@ struct OverviewView: View {
                                 if let cached = total.cachedInputTokens { tokenPart(String(localized: "Cache read"), cached) }
                             }
                         }
-                    } else {
+                    } else if total.reportedTokens != nil {
                         Divider()
                         HStack(alignment: .top, spacing: 24) {
                             tokenPart(String(localized: "Input"), total.inputTokens).help(String(localized: "Input includes cache reads and writes. Cache components are not counted twice."))
@@ -236,7 +236,9 @@ struct OverviewView: View {
             HStack {
                 Text(String(localized: "Recent conversations")).font(.headline)
                 Spacer()
-                Text(String(localized: "Cost / Tokens")).font(.caption).foregroundStyle(.secondary)
+                Text(report.conversations.contains { $0.skydiveDay != nil }
+                     ? String(localized: "Cost / Usage") : String(localized: "Cost / Tokens"))
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if report.conversations.isEmpty {
                 Text(String(localized: "No usage attributed to conversations")).foregroundStyle(.secondary).padding(.vertical)
@@ -253,7 +255,8 @@ struct OverviewView: View {
                                 Text(UsageFormatting.money(row.summary.knownAmountNanoUSD))
                                 APIAmountNote(estimate: row.summary.knownAmountNanoUSD, api: row.summary.apiKnownAmountNanoUSD)
                             }.frame(minWidth: 105, alignment: .trailing)
-                            TokenText(value: row.summary.totalTokens).frame(width: 100, alignment: .trailing)
+                            UsageQuantity(tokens: row.summary.reportedTokens, seconds: row.summary.skydiveSeconds)
+                                .frame(width: 100, alignment: .trailing)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                                 .opacity(row.isRemainder ? 0 : 1)
                         }.monospacedDigit().contentShape(Rectangle())

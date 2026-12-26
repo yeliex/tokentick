@@ -15,9 +15,18 @@ public struct CodexLogChanges: Sendable, Equatable {
         directories?.formUnion(incoming)
     }
 
-    static func events(root: String, paths: [String], flags: [FSEventStreamEventFlags]) -> Self? {
+    static func events(root: String, paths: [String], flags: [FSEventStreamEventFlags], skydive: [String] = []) -> Self? {
         var changes: Self?
         for (path, flag) in zip(paths, flags) {
+            // A Skydive change needs only metadata collection, including during WAL checkpointing.
+            if path.hasPrefix(root + "/skydive/") || skydive.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+                let name = (path as NSString).lastPathComponent
+                if ["primary.sqlite3", "primary.sqlite3-wal", "activity.sqlite3", "activity.sqlite3-wal"].contains(name)
+                    || flag & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) != 0 {
+                    if changes == nil { changes = Self() }
+                }
+                continue
+            }
             if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged
                 | kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped) != 0 {
                 if changes == nil { changes = Self() }
@@ -62,8 +71,13 @@ public final class CodexLogWatcher {
 
     private final class Context: Sendable {
         let root: String
+        let skydive: [String]
         let changed: @Sendable (CodexLogChanges) -> Void
-        init(root: String, changed: @escaping @Sendable (CodexLogChanges) -> Void) { self.root = root; self.changed = changed }
+        init(root: String, skydive: [String], changed: @escaping @Sendable (CodexLogChanges) -> Void) {
+            self.root = root
+            self.skydive = skydive
+            self.changed = changed
+        }
     }
 
     public init(codexHome: URL, onChange: @escaping @Sendable (CodexLogChanges) -> Void) throws {
@@ -71,7 +85,16 @@ public final class CodexLogWatcher {
         guard let physicalPath = realpath(codexHome.path, nil) else { throw WatchError.unavailable }
         let root = String(cString: physicalPath)
         free(physicalPath)
-        let box = Context(root: root, changed: onChange)
+        var skydive: [String] = []
+        if codexHome.resolvingSymlinksInPath().path == LocalUsageScanner.defaultCodexHome.resolvingSymlinksInPath().path {
+            let profile = SkydiveSource.profileDirectories(home: FileManager.default.homeDirectoryForCurrentUser)
+            skydive = [profile.tasks, profile.activity].compactMap { directory in
+                guard let path = realpath(directory.path, nil) else { return nil }
+                defer { free(path) }
+                return String(cString: path)
+            }
+        }
+        let box = Context(root: root, skydive: skydive, changed: onChange)
         defer { withExtendedLifetime(box) {} }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
             retain: { pointer in
@@ -87,10 +110,10 @@ public final class CodexLogWatcher {
             let context = Unmanaged<Context>.fromOpaque(info).takeUnretainedValue()
             let paths = unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []
             if let changes = CodexLogChanges.events(root: context.root, paths: paths,
-                flags: Array(UnsafeBufferPointer(start: flags, count: count))) {
+                flags: Array(UnsafeBufferPointer(start: flags, count: count)), skydive: context.skydive) {
                 context.changed(changes)
             }
-        }, &context, [root] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1, flags) else {
+        }, &context, ([root] + skydive) as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1, flags) else {
             throw WatchError.unavailable
         }
         FSEventStreamSetDispatchQueue(created, queue)

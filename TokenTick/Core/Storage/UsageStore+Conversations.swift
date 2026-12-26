@@ -17,6 +17,7 @@ public struct UsageConversation: Sendable, Equatable, Identifiable {
     public let children: [Self]
     public let agentCount: Int
     public let totalAgentCount: Int
+    public let skydiveDay: String?
     public let autoExpand: Bool
     private let devices: [String]
     private let throughRecordID: Int64
@@ -50,6 +51,7 @@ public struct UsageConversation: Sendable, Equatable, Identifiable {
         let path: [Node]
         let lastActive: Double?
         let lastID: Int64
+        let skydiveDay: String?
         let usage: UsageSummary?
 
         func thread(at depth: Int) -> ThreadInfo? {
@@ -65,6 +67,7 @@ public struct UsageConversation: Sendable, Equatable, Identifiable {
     fileprivate init?(sources: [Source], depth: Int, recent: Bool, query: UsageQuery) {
         guard let latest = sources.first(where: { $0.usage != nil }) else { return nil }
         let node = latest.path[depth]
+        skydiveDay = latest.skydiveDay
         thread = latest.thread(at: depth)
         throughRecordID = sources.map(\.lastID).max() ?? latest.lastID
         let direct = sources.filter { $0.path.count == depth + 1 && $0.usage != nil }
@@ -183,7 +186,7 @@ extension UsageStore {
         let count = recent ? """
             SELECT COUNT(DISTINCT c.group_value) AS total FROM contributions c
             LEFT JOIN threads t ON t.device=c.device AND t.thread_id=c.group_value
-            WHERE t.parent_thread_id IS NULL
+            WHERE t.parent_thread_id IS NULL AND c.skydive_day IS NULL
             """ : "SELECT COUNT(*) AS total FROM roots"
         let rows = try Row.fetchAll(db, sql: """
             WITH RECURSIVE tree(device,id,root,path) AS (
@@ -193,9 +196,27 @@ extension UsageStore {
                 UNION ALL
                 SELECT t.device,t.thread_id,p.root,json_insert(p.path,'$[#]',\(node))
                 FROM tree p JOIN threads t ON t.device=p.device AND t.parent_thread_id=p.id
-            ), contributions AS (\(usage)), members AS MATERIALIZED (
+            ), contributions AS (
+                SELECT device, group_value, last_active, last_id, records, total_tokens,
+                    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+                    input_amount, output_amount, cache_read_amount, cache_write_amount,
+                    known_amount, complete_amount, unpriced_tokens, unpriced_records, unattributed_tokens,
+                    api_known_amount, api_unpriced_records,
+                    NULL AS skydive_day, NULL AS skydive_seconds, NULL AS skydive_estimated_seconds
+                FROM (\(usage))
+                UNION ALL
+                SELECT u.device, u.thread_id, MAX(u.last_active), MIN(u.id), 0, 0,
+                    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                    SUM(u.amount), SUM(u.amount), 0, SUM(u.amount IS NULL), 0,
+                    SUM(u.amount), SUM(u.amount IS NULL),
+                    tokentick_day(u.occurred_at), SUM(u.seconds), SUM(CASE WHEN u.estimated THEN u.seconds ELSE 0 END)
+                FROM (\(SkydiveSQL.usage)) u LEFT JOIN threads t ON t.device=u.device AND t.thread_id=u.thread_id
+                WHERE (\(filters.predicate)) AND \(account) \(factDates)
+                GROUP BY u.device, u.thread_id
+            ), members AS MATERIALIZED (
                 SELECT c.*, COALESCE(t.root,c.group_value) AS root,
-                    COALESCE(t.path,json_array(json_object('id',c.group_value))) AS path
+                    COALESCE(t.path,json_array(json_object('id',c.group_value,
+                        'title',CASE WHEN c.skydive_day IS NOT NULL THEN 'Skydive' END))) AS path
                 FROM contributions c LEFT JOIN tree t ON t.device=c.device AND t.id=c.group_value
             ), roots AS (
                 SELECT root,MAX(last_active) AS last_active,SUM(total_tokens) AS tokens,SUM(known_amount) AS cost,
@@ -222,7 +243,8 @@ extension UsageStore {
             let lastID: Int64? = row["last_id"]
             grouped[position, default: []].append(UsageConversation.Source(device: row["device"],
                 path: try decoder.decode([UsageConversation.Source.Node].self, from: Data(path.utf8)),
-                lastActive: row["last_active"], lastID: lastID ?? 0, usage: lastID == nil ? nil : UsageSummary(row: row)))
+                lastActive: row["last_active"], lastID: lastID ?? 0, skydiveDay: row["skydive_day"],
+                usage: lastID == nil ? nil : UsageSummary(row: row)))
         }
         return (grouped.sorted { $0.key < $1.key }.compactMap {
             UsageConversation(sources: $0.value, depth: 0, recent: recent, query: query)

@@ -26,12 +26,14 @@ protocol DeviceFileSource: Sendable {
     func read(_ file: DeviceSourceFile, offset: UInt64, count: Int) async throws -> Data
     func close() async
     func catalog(after: String?) async throws -> DeviceCatalogPage
+    func skydive(previous: String?) async throws -> SkydiveSnapshot
 }
 
 extension DeviceFileSource {
     func manifest(directories: [String]) async throws -> DeviceSourceManifest { try await manifest() }
     func close() async {}
     func catalog(after: String?) async throws -> DeviceCatalogPage { throw DeviceSourceFailure.unsupported }
+    func skydive(previous: String?) async throws -> SkydiveSnapshot { .empty }
 }
 
 enum DeviceSourceFailure: String, Error, Codable, LocalizedError {
@@ -86,6 +88,11 @@ actor DirectoryDeviceSource: DeviceFileSource, DeviceTraceSource, DeviceAccountS
     func catalog(after: String?) async throws -> DeviceCatalogPage {
         guard case .catalog(let page) = try await request(.catalog(after: after)) else { throw DeviceSourceFailure.invalidResponse }
         return page
+    }
+
+    func skydive(previous: String?) async throws -> SkydiveSnapshot {
+        guard case .skydive(let snapshot) = try await request(.skydive(previous)) else { throw DeviceSourceFailure.invalidResponse }
+        return snapshot
     }
 
     func probe() async throws -> String {

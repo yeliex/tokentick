@@ -103,6 +103,12 @@ extension UsageStore {
                 let manifestPrefix = "device_full_manifest:\(device):"
                 try db.execute(sql: "DELETE FROM app_metadata WHERE substr(key,1,?)=?", arguments: [manifestPrefix.count, manifestPrefix])
                 try db.execute(sql: "DELETE FROM usage WHERE device=?", arguments: [device])
+                try db.execute(sql: "DELETE FROM skydive_activity WHERE device=?", arguments: [device])
+                if db.changesCount > 0 {
+                    try db.execute(sql: "UPDATE app_metadata SET value=CAST(value AS INTEGER)+1 WHERE key='statistics_revision'")
+                }
+                try db.execute(sql: "DELETE FROM skydive_tasks WHERE device=?", arguments: [device])
+                try db.execute(sql: "DELETE FROM app_metadata WHERE key GLOB ?", arguments: ["skydive:\(device):*"])
                 // Another source may hold the same events. Replay its facts instead of permanently hiding copies.
                 try db.execute(sql: "UPDATE scan_files SET parser_state_json=NULL")
                 // Remaining sources must replay copies before complete coverage can be established again.

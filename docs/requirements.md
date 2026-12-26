@@ -39,6 +39,12 @@ The built-in local source performs full log discovery at app startup and on manu
 - Overview counts distinct main conversations with their own requests in the selected scope. Subagent requests contribute to the request count but do not increase the conversation count. Combined uses local records for both counts. Cloud omits both.
 - Group explicitly spawned subagents under the parent conversation. Keep each agent's usage attributed to its own task and inherit the parent's project. Show the recorded nickname and a Subagent label in the tree. Forks remain separate conversations.
 
+### Skydive activity
+
+- Use the same rules for local and remote collection, including Windows over SSH. Prefer recorded active seconds for each hour. Estimate uncovered hours from task events, and replace estimates when recorded time becomes available. Never add a cloud balance difference as missing activity.
+- In Recent conversations and the task list, show one **Skydive** entry per device per day in the selected statistics time zone. Use the existing device field and filters. Expose hourly time, its source, related task times and cost in details. Include Skydive in model usage and cost shares. It contributes no tokens, requests, conversations or token share.
+- Use full USD prices per active minute, prorated by the second. Default costs $2 and Fastest costs $20. Leave unknown speeds unpriced. Add the time charge once to both subscription and API totals, including weekly costs. Leave the individual API price empty.
+
 ## Collection and privacy
 
 Local activity, archived logs, reverted rollouts, forked histories, remote histories already saved locally, and compressed logs are collection inputs.

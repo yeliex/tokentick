@@ -118,6 +118,8 @@ struct MenuUsageView: View {
             Group {
                 if loading {
                     Text(verbatim: tokens).hidden()
+                } else if tokenCount == nil, let seconds = total?.skydiveSeconds {
+                    Text(verbatim: "Skydive · \(UsageFormatting.duration(seconds))")
                 } else if let api = UsageFormatting.differingAPIAmount(amount, apiAmount) {
                     ViewThatFits(in: .horizontal) {
                         Text(verbatim: "\(tokens) • \(UsageFormatting.money(api)) API").fixedSize()
@@ -128,7 +130,7 @@ struct MenuUsageView: View {
                     Text(verbatim: showsTokensAsPrimary ? "Tokens" : tokens)
                 }
             }.font(.caption).foregroundStyle(.secondary)
-                .help(UsageFormatting.exactTokens(tokenCount))
+                .help(tokenCount == nil && total?.skydiveSeconds != nil ? String(localized: "Skydive activity") : UsageFormatting.exactTokens(tokenCount))
         }.monospacedDigit().frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }
 
@@ -229,8 +231,11 @@ struct MenuUsageView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(selected.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: calendar.timeZone)))
                             .fontWeight(.medium)
-                        if selected.summary.reportedTokens != nil || report.source != .cloud {
-                            Text("\(UsageFormatting.tokens(selected.summary.reportedTokens)) Tokens").foregroundStyle(UsageChartColors.tokens)
+                        if let tokens = selected.summary.reportedTokens {
+                            Text("\(UsageFormatting.tokens(tokens)) Tokens").foregroundStyle(UsageChartColors.tokens)
+                        }
+                        if let seconds = selected.summary.skydiveSeconds {
+                            Text(verbatim: "Skydive · \(UsageFormatting.duration(seconds))")
                         }
                         if selected.summary.knownAmountNanoUSD != nil || report.source != .cloud {
                             Text(UsageFormatting.money(selected.summary.knownAmountNanoUSD)).foregroundStyle(UsageChartColors.money)

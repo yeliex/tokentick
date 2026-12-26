@@ -96,6 +96,12 @@ actor SSHDeviceSource: DeviceFileSource, DeviceAccountSource, DeviceTraceSource 
         return try await query().read(request, as: [String].self)
     }
 
+    func skydive(previous: String?) async throws -> SkydiveSnapshot {
+        let request = SSHMetadataQuery.Request(operation: "skydive", root: try await databaseRoot(), fingerprint: previous)
+        let data = try await query().read(request, as: SkydiveSource.self)
+        return try data.snapshot()
+    }
+
     func tracePage(file: String, cursor: CodexFastEvidence.Cursor?) async throws -> DeviceTracePage {
         let request = SSHMetadataQuery.Request(operation: "tracePage", root: try await databaseRoot(),
             file: file, cursor: cursor.map(SSHMetadataQuery.Request.Cursor.init))

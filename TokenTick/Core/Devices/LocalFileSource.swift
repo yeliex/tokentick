@@ -17,6 +17,11 @@ final class LocalFileSource: DeviceFileSource, DeviceTraceSource, DeviceAccountS
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     func probe() -> String { root.path }
+    func skydive(previous: String?) async throws -> SkydiveSnapshot {
+        let isCurrentUser = root.path == LocalUsageScanner.defaultCodexHome.resolvingSymlinksInPath().standardizedFileURL.path
+        return try SkydiveSource.read(root: root, home: isCurrentUser ? FileManager.default.homeDirectoryForCurrentUser : nil,
+                                     previous: previous)
+    }
     func manifest() throws -> DeviceSourceManifest {
         guard case .manifest(let value) = try DeviceWorker.execute(.manifest, root: root) else { throw DeviceSourceFailure.invalidResponse }
         return value

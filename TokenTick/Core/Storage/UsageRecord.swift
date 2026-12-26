@@ -6,6 +6,12 @@ public enum UsageRecordScope: Sendable, Equatable {
     case all, thread(String?), project(String?), model(String?), day(String?)
 }
 
+public struct SkydiveTask: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let created: Double
+    public let lastActivity: Double
+}
+
 public struct UsageRecord: Encodable, Sendable, Identifiable, Equatable {
     public let id: Int64
     public let device: String
@@ -56,6 +62,12 @@ public struct UsageRecord: Encodable, Sendable, Identifiable, Equatable {
     public let isContextCompaction: Bool
     public let pricingTier: String?
     public let pricingSource: String?
+    public let skydiveSeconds: Double?
+    public let skydiveEstimated: Bool
+    public let skydiveTasks: [SkydiveTask]
+    public var skydivePricePerMinute: Int? {
+        skydiveSeconds == nil ? nil : SkydivePricing.pricePerMinute(speed: pricingTier)
+    }
     public var pricingIsFast: Bool { (pricingTier ?? tier) == "fast" }
 
     private enum CodingKeys: String, CodingKey {
@@ -66,6 +78,7 @@ public struct UsageRecord: Encodable, Sendable, Identifiable, Equatable {
         case inputAmountNanoUSD, outputAmountNanoUSD, cacheReadAmountNanoUSD, cacheWriteAmountNanoUSD, amountNanoUSD, knownAmountNanoUSD
         case source, rolloutID, sourceLine, fileName, lastKnownPath, reasoningEffort, isContextCompaction, pricingTier, pricingSource
         case apiKnownAmountNanoUSD, apiAmountNanoUSD, parentThreadID, parentTitle, agentNickname
+        case skydiveSeconds, skydiveEstimated, skydivePricePerMinute, skydiveTasks
     }
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -117,6 +130,12 @@ public struct UsageRecord: Encodable, Sendable, Identifiable, Equatable {
         try values.encode(pricingTier, forKey: .pricingTier)
         try values.encode(isContextCompaction, forKey: .isContextCompaction)
         try values.encode(pricingSource, forKey: .pricingSource)
+        if let skydiveSeconds {
+            try values.encode(skydiveSeconds, forKey: .skydiveSeconds)
+            try values.encode(skydiveEstimated, forKey: .skydiveEstimated)
+            try values.encode(skydivePricePerMinute, forKey: .skydivePricePerMinute)
+            try values.encode(skydiveTasks, forKey: .skydiveTasks)
+        }
     }
 }
 
@@ -124,13 +143,15 @@ public struct UsageRecordPage: Encodable, Sendable {
     public let timezone: String
     public let rows: [UsageRecord]
     public let hasMore: Bool
+    public let skydiveDaySummary: UsageSummary?
     public let granularity = "usage_event"
     public let amountUnit = "nanoUSD"
     public let priceUnit = "USD_per_million_tokens"
 }
 
 extension UsageRecord {
-    init(row: Row) {
+    init(row: Row) throws {
+        let tasks: String? = row["skydive_tasks"]
         self.init(id: row["id"], device: row["device"], accountID: row["account_id"], billingMode: row["billing_mode"], threadID: row["thread_id"],
             title: row["title"], projectName: row["project_name"], turnID: row["turn_id"],
             responseID: row["response_id"], sourceOrdinal: row["source_ordinal"], hour: row["hour"], minute: row["minute"],
@@ -149,6 +170,8 @@ extension UsageRecord {
             lastKnownPath: row["current_path"], reasoningEffort: row["reasoning_effort"],
             parentThreadID: row["parent_thread_id"], parentTitle: row["parent_title"], agentNickname: row["agent_nickname"],
             isContextCompaction: row["is_context_compaction"],
-            pricingTier: row["pricing_tier"], pricingSource: row["pricing_source"])
+            pricingTier: row["pricing_tier"], pricingSource: row["pricing_source"],
+            skydiveSeconds: row["skydive_seconds"], skydiveEstimated: row["skydive_estimated"],
+            skydiveTasks: try tasks.map { try JSONDecoder().decode([SkydiveTask].self, from: Data($0.utf8)) } ?? [])
     }
 }

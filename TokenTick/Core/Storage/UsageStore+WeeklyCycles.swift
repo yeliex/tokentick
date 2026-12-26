@@ -2,6 +2,27 @@ import Foundation
 import GRDB
 
 extension UsageStore {
+    // Turn ownership applies to Codex requests. Each Skydive hour contributes only cost,
+    // using the same hour start as the cycle's filtered detail query.
+    static let cycleFacts = """
+        WITH turns AS MATERIALIZED (
+            SELECT turn_key,MIN(turn_started_at) AS started FROM usage
+            WHERE turn_key IS NOT NULL GROUP BY turn_key
+        ), facts AS (
+            SELECT u.account_id,COALESCE(t.started,u.occurred_at) AS cycle_time,
+                u.id AS request_id,u.total_tokens,u.amount,\(StatisticsSQL.factAmounts)
+            FROM usage u LEFT JOIN turns t ON t.turn_key=u.turn_key WHERE u.source='local'
+            UNION ALL
+            SELECT account_id,occurred_at,NULL,0,amount,amount,amount FROM skydive_activity
+        )
+        """
+
+    static let cycleTotals = """
+        COUNT(f.request_id) AS requests,COALESCE(SUM(f.total_tokens),0) AS tokens,
+        CASE WHEN COUNT(*)=COUNT(f.amount) THEN SUM(f.amount) END AS amount,
+        SUM(f.known_amount) AS known,SUM(f.api_known_amount) AS api_known_amount
+        """
+
     func observeWeeklyLimits(_ snapshots: [CurrentLimitSnapshot]) throws {
         let accepted = try pool.read { try Self.acceptedWeeklyLimits(snapshots, db: $0) }
         weeklyMemory.withLock { memory in
@@ -38,17 +59,8 @@ extension UsageStore {
         StatisticsSQL.prepare(db, timezone: .gmt)
         // Compute turn starts and all cycles together to avoid repeated per-cycle and per-record lookups.
         let rows = try Row.fetchAll(db, sql: """
-            WITH turns AS MATERIALIZED (
-                SELECT turn_key,MIN(turn_started_at) AS started FROM usage
-                WHERE turn_key IS NOT NULL GROUP BY turn_key
-            ), facts AS MATERIALIZED (
-                SELECT u.*,COALESCE(t.started,u.occurred_at) AS cycle_time
-                FROM usage u LEFT JOIN turns t ON t.turn_key=u.turn_key WHERE u.source='local'
-            )
-            SELECT c.id,COUNT(f.id) AS requests,COALESCE(SUM(f.total_tokens),0) AS tokens,
-                CASE WHEN COUNT(f.id)=COUNT(f.amount) THEN SUM(f.amount) END AS amount,
-                SUM(tokentick_known_amount(f.input_amount,f.output_amount,f.cache_read_amount,f.cache_write_amount,f.amount)) AS known,
-                SUM(tokentick_known_amount(f.api_input_amount,f.api_output_amount,f.api_cache_read_amount,f.api_cache_write_amount,f.api_amount)) AS api_known_amount
+            \(cycleFacts)
+            SELECT c.id,\(cycleTotals)
             FROM weekly_limit_cycles c LEFT JOIN facts f
                 ON f.account_id IS c.account_id AND f.cycle_time>=c.started_at AND f.cycle_time<c.ended_at
             GROUP BY c.id

@@ -90,12 +90,18 @@ struct UsageDetailsView: View {
                         }.padding(.vertical, 6)
                     }.scrollIndicators(.hidden).controlSize(.small).frame(height: 40)
                     HStack(spacing: 20) {
-                        summaryMetric("Tokens", UsageFormatting.tokens(currentTotal?.totalTokens))
+                        if let seconds = currentTotal?.skydiveSeconds, currentTotal?.reportedTokens == nil {
+                            summaryMetric(String(localized: "Active time"), UsageFormatting.duration(seconds))
+                        } else {
+                            summaryMetric("Tokens", UsageFormatting.tokens(currentTotal?.reportedTokens))
+                        }
                         summaryMetric(String(localized: "Subscription estimate"), UsageFormatting.money(currentTotal?.knownAmountNanoUSD))
                         if let api = currentTotal?.differingAPIAmount {
                             summaryMetric(String(localized: "API value"), UsageFormatting.money(api))
                         }
-                        summaryMetric(String(localized: "Requests"), currentTotal.map { $0.records.formatted() } ?? "—")
+                        if currentTotal?.skydiveSeconds == nil || currentTotal?.reportedTokens != nil {
+                            summaryMetric(String(localized: "Requests"), currentTotal.map { $0.records.formatted() } ?? "—")
+                        }
                         Spacer(minLength: 8)
                         Text(rangeLabel).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1).help(rangeLabel).textSelection(.enabled)

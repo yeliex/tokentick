@@ -1,6 +1,71 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Skydive activity": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Skydive 活动时长" } }
+      }
+    },
+    "Both estimates include Skydive at its per-minute list price, calculated by the second.": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "两种预估费用均包含 Skydive，按每分钟原价和活动秒数折算。" } }
+      }
+    },
+    "Cost / Usage": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "金额 / 用量" } }
+      }
+    },
+    "Active time": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "活动时长" } }
+      }
+    },
+    "Estimated from activity events": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "根据活动记录估算" } }
+      }
+    },
+    "Local activity statistics": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "本地活动统计" } }
+      }
+    },
+    "Default": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "默认" } }
+      }
+    },
+    "Fastest": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "最快" } }
+      }
+    },
+    "Model speed": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "模型速度" } }
+      }
+    },
+    "Price per minute": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "每分钟原价" } }
+      }
+    },
+    "Related tasks": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "关联任务" } }
+      }
+    },
+    "Created": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "创建时间" } }
+      }
+    },
+    "Show usage records": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "查看用量记录" } }
+      }
+    },
     "Main conversation": {
       "localizations": {
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "主对话" } }

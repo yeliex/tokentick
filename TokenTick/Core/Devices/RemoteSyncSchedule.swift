@@ -31,7 +31,7 @@ public struct RemoteSyncSchedule: Sendable {
             unchangedChecks = 0
             nextCheck = now.addingTimeInterval(30)
         }
-        else { completed(at: now, changed: report.scannedFiles > 0) }
+        else { completed(at: now, changed: report.scannedFiles > 0 || report.skydiveChanged) }
     }
 
     public mutating func completed(at now: Date, changed: Bool) {

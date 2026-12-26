@@ -3,6 +3,7 @@ import Foundation
 public struct ScanReport: Codable, Sendable {
     public var discoveredFiles = 0
     public var scannedFiles = 0
+    public var skydiveChanged = false
     public var unchangedFiles = 0
     public var pendingFiles = 0
     public var pendingMetadata = false
