@@ -2,7 +2,7 @@ import Foundation
 
 public enum CloudUsageClient {
     private static let utcDay = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().dateSeparator(.dash)
-    private static let userAgent = "\(ApplicationInfo.name)/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ApplicationInfo.version)"
+    private static let userAgent = "\(ApplicationInfo.name)/\(ApplicationInfo.version)"
 
     public struct Batch: Sendable {
         public let days: [CloudUsageDay]

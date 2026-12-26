@@ -142,7 +142,7 @@ private struct AboutSettingsView: View {
                         .accessibilityHidden(true)
                     Text(ApplicationInfo.name)
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
-                    Text(String(localized: "Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ApplicationInfo.version)"))
+                    Text(String(localized: "Version \(ApplicationInfo.version)"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 12)

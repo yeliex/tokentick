@@ -371,7 +371,7 @@ Use Xcode with a macOS 26 or newer SDK. App and CLI are Xcode targets, not Swift
 ./script/build_and_run.sh --verify
 
 # Build the CLI without launching the app.
-xcodebuild -project TokenTick.xcodeproj -scheme tokentick \
+xcodebuild -project TokenTick.xcodeproj -scheme TokenTickCLI \
   -configuration Debug -destination 'platform=macOS' build
 
 # Test shared logic, or select a relevant suite.
@@ -418,7 +418,9 @@ TOKENTICK_NOTARY_PROFILE="<keychain-profile>" ./script/package_release.sh
 ./script/generate_appcast.sh "$UPDATE_ARCHIVE" "$RELEASE_NOTES" "$(dirname "$UPDATE_ARCHIVE")/appcast"
 ```
 
-The app target depends on the distinctly named `TokenTickCLI` target to avoid build-directory collisions on case-insensitive filesystems. It embeds its signed executable at `Contents/Helpers/tokentick`. An adjacent resource-bundle symlink lets the embedded CLI use the app’s shared Core resources; standalone distribution still requires its adjacent Core resource bundle. Settings creates `/usr/local/bin` if needed, installs an absolute symbolic link at `/usr/local/bin/tokentick`, and refuses to replace existing filesystem entries. Moving the app after installation requires removing the old link and installing it again.
+The app and CLI use distinct target and scheme names (`TokenTick` and `TokenTickCLI`) so both can coexist on case-insensitive filesystems. Both read `CFBundleShortVersionString` from the shared `MARKETING_VERSION` build setting. Xcode embeds the CLI’s Info.plist in its executable. Packaging checks both CLI copies against the app version.
+
+The app target depends on `TokenTickCLI` and embeds its signed executable at `Contents/Helpers/tokentick`. An adjacent resource-bundle symlink lets the embedded CLI use the app’s shared Core resources; standalone distribution still requires its adjacent Core resource bundle. Settings creates `/usr/local/bin` if needed, installs an absolute symbolic link at `/usr/local/bin/tokentick`, and refuses to replace existing filesystem entries. Moving the app after installation requires removing the old link and installing it again.
 
 Packaging builds arm64 Release app/CLI, signs and verifies them, and generates a full distribution plus `TokenTick-<version>.zip` containing only the app, with SHA-256 files. The full distribution includes the CLI's Core resource bundle, dependency licenses, signature details, and `BUILD.txt` recording revision, dirty state, toolchain, and architecture.
 

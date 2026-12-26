@@ -26,11 +26,8 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "log_directory=$LOG_DIR" >>"$GITHUB_OUTPUT"
 fi
 
-for SCHEME in TokenTick tokentick; do
+for SCHEME in TokenTick TokenTickCLI; do
   BUILD_LOG="$LOG_DIR/release-$SCHEME-target-build.log"
-  if [ "$SCHEME" = "tokentick" ]; then
-    BUILD_LOG="$LOG_DIR/release-cli-build.log"
-  fi
   if xcodebuild -project "$PROJECT_ROOT/TokenTick.xcodeproj" -scheme "$SCHEME" \
     -configuration Release -destination 'generic/platform=macOS' ARCHS=arm64 \
     "${BUILD_SETTINGS[@]}" -showBuildTimingSummary build >"$BUILD_LOG" 2>&1; then
@@ -85,6 +82,13 @@ for EXECUTABLE in "$APP_EXECUTABLE" "$CLI_EXECUTABLE"; do
 done
 "$CLI_EXECUTABLE" --help >"$LOG_DIR/release-cli-help.log"
 "$PACKAGE_DIR/TokenTick.app/Contents/Helpers/tokentick" --help >"$LOG_DIR/release-embedded-cli-help.log"
+for CLI in "$CLI_EXECUTABLE" "$PACKAGE_DIR/TokenTick.app/Contents/Helpers/tokentick"; do
+  CLI_VERSION="$("$CLI" --version)"
+  if [ "$CLI_VERSION" != "TokenTick $VERSION" ]; then
+    echo "$CLI reported '$CLI_VERSION', expected 'TokenTick $VERSION'." >&2
+    exit 1
+  fi
+done
 
 NOTARIZED=false
 if [ -n "${TOKENTICK_NOTARY_PROFILE:-}" ]; then
