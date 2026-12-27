@@ -3,6 +3,7 @@ import GRDB
 
 public struct ThreadInfo: Sendable, Equatable {
     public let id: String
+    public let device: String
     public let title: String?
     public let projectName: String?
     public let lastActiveAt: Double?
@@ -29,7 +30,7 @@ extension UsageStore {
         return try pool.read { db in
             let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
             let rows = try Row.fetchAll(db, sql: """
-                SELECT t.thread_id, t.title, t.project_name, t.parent_thread_id, p.title AS parent_title, t.agent_nickname,
+                SELECT t.thread_id, t.device, t.title, t.project_name, t.parent_thread_id, p.title AS parent_title, t.agent_nickname,
                     (SELECT MAX(occurred_at) FROM usage WHERE thread_id = t.thread_id AND device = t.device) AS last_active
                 FROM threads t LEFT JOIN threads p ON p.thread_id=t.parent_thread_id AND p.device=t.device
                 WHERE t.thread_id IN (\(placeholders)) AND (? IS NULL OR t.device=?)
@@ -37,7 +38,8 @@ extension UsageStore {
                 """, arguments: StatementArguments(Array(ids).map { Optional($0) } + [device, device]))
             return Dictionary(rows.map { row in
                 let id: String = row["thread_id"]
-                return (id, ThreadInfo(id: id, title: row["title"], projectName: row["project_name"], lastActiveAt: row["last_active"],
+                return (id, ThreadInfo(id: id, device: row["device"], title: row["title"], projectName: row["project_name"],
+                                      lastActiveAt: row["last_active"],
                                       parentThreadID: row["parent_thread_id"], parentTitle: row["parent_title"], agentNickname: row["agent_nickname"]))
             }, uniquingKeysWith: { first, _ in first })
         }

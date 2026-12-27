@@ -118,6 +118,7 @@ struct ConversationLabel: View {
     let row: UsageDisplayRow
     @Binding var expansion: ConversationExpansion
     let initialCount: Int
+    var deviceName: String? = nil
     var open: () -> Void
     private var expanded: Bool { expansion.count(row, initialCount: initialCount) > 0 }
 
@@ -168,7 +169,17 @@ struct ConversationLabel: View {
                             Text(String(localized: "Subagent")).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(subtitle) }
+                    if let deviceName {
+                        HStack(spacing: 4) {
+                            Text(deviceName).truncationMode(.middle).help(deviceName)
+                            if let subtitle {
+                                Text("·")
+                                Text(subtitle).help(subtitle)
+                            }
+                        }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    } else if let subtitle {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(subtitle)
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).help(row.detailTitle)
         }

@@ -57,7 +57,7 @@ public struct UsageConversation: Sendable, Equatable, Identifiable {
         func thread(at depth: Int) -> ThreadInfo? {
             let node = path[depth]
             let parent = depth > 0 ? path[depth - 1] : nil
-            return node.id.map { ThreadInfo(id: $0, title: node.title, projectName: node.project,
+            return node.id.map { ThreadInfo(id: $0, device: device, title: node.title, projectName: node.project,
                 lastActiveAt: lastActive, parentThreadID: parent?.id, parentTitle: parent?.title, agentNickname: node.nickname) }
         }
     }

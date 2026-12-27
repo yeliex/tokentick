@@ -54,6 +54,26 @@ struct ConversationTests {
         #expect(try store.usageReport(query).totalGroups == 111)
     }
 
+    @Test func recentConversationUsesTheDeviceOfTheDisplayedThread() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        try store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO threads(device,thread_id,title,parent_thread_id) VALUES
+                    ('local','root','Local title',NULL), ('remote','root','Remote title',NULL),
+                    ('remote','agent',NULL,'root');
+                INSERT INTO usage(device,source_line,rollout_id,thread_id,occurred_at,total_tokens,source) VALUES
+                    ('local',1,'root','root',100,1,'local'), ('remote',1,'agent','agent',200,2,'local');
+                """)
+        }
+        let report = try store.overviewReport(period: .all, now: Date(timeIntervalSince1970: 300), timezone: "UTC")
+        let row = try #require(report.conversations.first)
+        #expect(row.thread?.title == "Remote title" && row.thread?.device == "remote")
+        #expect(row.ownThread?.title == "Local title" && row.ownThread?.device == "local")
+        #expect(row.children.first?.thread?.device == "remote")
+    }
+
     @Test func filteredGrandchildKeepsItsPathAndOnlyMatchingRecords() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -147,6 +147,8 @@ Group confirmed compaction requests as Context compaction in the reasoning effor
 
 Recent conversations shows up to ten root conversations ordered by the most recent consumption anywhere in each tree within the selected interval. Expand a branch to see its own usage first and up to three immediate subagents in recent activity order. Clicking a title opens request records directly over Overview for that row and the exact selected interval. Closing the sheet keeps the user on Overview and leaves Usage details unchanged.
 
+In Recent conversations, show the source device name on each non-local row when known, even if all rows come from other devices. Leave local rows unchanged.
+
 ### Usage details
 
 Keep daily/project/task grouping, dates, search, project, model, account when applicable, and sorting in a compact filter row. Project and model choices come from usage within the selected date scope. Custom dates use an apply/cancel popover; no duplicate date editor is needed.

@@ -287,6 +287,8 @@ Overview and the Task table resolve spawn ancestry per device in SQLite and rank
 
 Overview counts distinct non-null thread IDs across filtered contributions before pagination, excluding threads with a recorded parent on their device. The recent list's timestamp requirement applies only to ranking.
 
+In Recent conversations, the device ID comes from the same source as the displayed thread metadata. A branch uses its most recent contribution, and its own usage row uses its most recent direct contribution. Overview resolves non-local IDs to configured or retained names at display time.
+
 Branch drill-down carries the contributing device and thread pairs, the original filters and a record ID upper bound from the read snapshot. This keeps appended requests from shifting open pages. The same scope drives the model breakdown and request list. Window-owned disclosure state is separate for Overview and Usage details. Search expansion does not overwrite manual disclosure choices.
 
 The usage-mode ring groups requests by the context tier from the selected price calculation. When a context waiver applies, a subscription Fast request over the API threshold belongs to Fast in the allowance estimate and to Fast + long context in the API comparison.

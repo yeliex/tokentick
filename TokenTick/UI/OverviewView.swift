@@ -260,9 +260,12 @@ struct OverviewView: View {
             let rows = report.conversations.map(UsageDisplayRow.init(conversation:))
             ForEach(expansion.visibleRows(rows, initialCount: 3)) { row in
                 let open = { records = UsageDetailSelection(row: row, query: row.focusedQuery(report.query)) }
+                let deviceName = row.thread.flatMap { thread in
+                    row.isRemainder || thread.device == "local" ? nil : app.devices.remoteName(thread.device)
+                }
                 if row.depth == 0 && row.id != rows.first?.id { Divider() }
                 HStack(spacing: 16) {
-                    ConversationLabel(row: row, expansion: $expansion, initialCount: 3, open: open)
+                    ConversationLabel(row: row, expansion: $expansion, initialCount: 3, deviceName: deviceName, open: open)
                     Button(action: open) {
                         HStack(spacing: 16) {
                             VStack(alignment: .trailing, spacing: 3) {

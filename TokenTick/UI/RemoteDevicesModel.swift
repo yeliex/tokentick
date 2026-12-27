@@ -125,9 +125,13 @@ final class RemoteDevicesModel {
 
     func name(_ id: String) -> String {
         if id == "local" { return String(localized: "Local") }
+        return remoteName(id) ?? id
+    }
+
+    func remoteName(_ id: String) -> String? {
         if let device = configuration.devices.first(where: { $0.id == id }) { return device.name }
         if let name = configuration.removedNames[id] { return String(localized: "\(name) (removed)") }
-        return id
+        return nil
     }
 
     func reload() {
