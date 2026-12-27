@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 import Synchronization
 @testable import TokenTickCore
@@ -126,7 +127,7 @@ struct SynchronizationTests {
         #expect(diagnostics.withLock { $0.isEmpty })
     }
 
-    @Test func accountlessLogsUseOneSeparateLookupWhileLimitRefreshIsBlocked() async throws {
+    @Test func accountlessLogsReuseTheFirstLimitsReadWhileEmailVerificationIsBlocked() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
@@ -158,8 +159,8 @@ struct SynchronizationTests {
         #expect(report.api?.accountAvailable == true)
         let rpc = root.appendingPathComponent("rpc")
         let startup = try String(contentsOf: rpc, encoding: .utf8)
-        #expect(startup.components(separatedBy: "account/rateLimits/read").count == 4)
-        #expect(startup.components(separatedBy: "account/read").count == 3)
+        #expect(startup.components(separatedBy: "account/rateLimits/read").count == 3)
+        #expect(startup.components(separatedBy: "account/read").count == 2)
         #expect(!startup.contains("account/usage/read"))
 
         for scope: SynchronizationScope in [.api, .remote] {
@@ -170,6 +171,30 @@ struct SynchronizationTests {
             #expect(next.components(separatedBy: "account/rateLimits/read").count == 2)
             #expect(!next.contains("account/read") && !next.contains("account/usage/read"))
         }
+    }
+
+    @Test func skydiveOnlyScanUsesTheCurrentLimitsAccountWithoutAnotherSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UsageStore(databaseURL: root.appendingPathComponent("usage.sqlite"))
+        let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        _ = try store.savePrices(UsagePricingTests.prices(date: date), date: date)
+        let executable = try accountFixture(root: root)
+        let folder = root.appendingPathComponent("skydive/LocalInputStatistics")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let activity = try DatabaseQueue(path: folder.appendingPathComponent("activity.sqlite3").path)
+        try await activity.write { db in
+            try db.execute(sql: """
+                CREATE TABLE activity(local_hour TEXT,metric TEXT,total REAL);
+                INSERT INTO activity VALUES ('2026-01-01T00','activeSeconds',30);
+                """)
+        }
+        let report = try await UsageSynchronizer(store: store).synchronize(codexHome: root, codexExecutable: executable)
+        #expect(report.scan?.skydiveChanged == true)
+        #expect(try store.usageRecords().rows.map(\.accountID) == ["account-a"])
+        let calls = try String(contentsOf: root.appendingPathComponent("rpc"), encoding: .utf8)
+        #expect(calls.components(separatedBy: "account/rateLimits/read").count == 2)
+        #expect(calls.components(separatedBy: "account/read").count == 2)
     }
 
     @Test func knownAccountsAndUnchangedFilesDoNotQuerySourceLogin() async throws {

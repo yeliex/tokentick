@@ -46,6 +46,7 @@ public struct CodexAPIClient: Sendable {
 
     public static func synchronize(store: UsageStore, executable: URL? = nil,
                                    codexHome: URL = LocalUsageScanner.defaultCodexHome,
+                                   onAccountID: (@Sendable (CodexLoginStamp, String?) -> Void)? = nil,
                                    onCurrentLimits: (@Sendable (CurrentLimitSnapshot?, String?) async -> Void)? = nil,
                                    onFailure: (@Sendable () async -> Void)? = nil,
                                    onDiagnostic: (@Sendable (SynchronizationDiagnostic) -> Void)? = nil) async throws -> APISyncReport {
@@ -71,6 +72,8 @@ public struct CodexAPIClient: Sendable {
                 var observedAt = Date()
                 var limitsSourceJSON = session.lastResponseJSON
                 try validateLogin()
+                // The scanner only needs the workspace ID. Profile verification can take another RPC.
+                onAccountID?(login, limits.accountID)
                 var email: String?
                 if let accountID = limits.accountID {
                     email = store.apiProfile.withLock { cached in

@@ -50,6 +50,7 @@ public struct ScanProgress: Sendable {
 
 public struct LocalUsageScanner: Sendable {
     public let store: UsageStore
+    var resolveAccount: UsageScanner.AccountResolver?
     public init(store: UsageStore) { self.store = store }
 
     public static var defaultCodexHome: URL {
@@ -66,6 +67,6 @@ public struct LocalUsageScanner: Sendable {
                      onProgress: (@Sendable (ScanProgress) -> Void)? = nil) async throws -> ScanReport {
         try await DeviceSyncService(store: store, executable: Bundle.main.executableURL!)
             .synchronizeLocal(codexHome: codexHome, directories: directories, codexExecutable: codexExecutable,
-                              onProgress: onProgress)
+                              resolveAccount: resolveAccount, onProgress: onProgress)
     }
 }

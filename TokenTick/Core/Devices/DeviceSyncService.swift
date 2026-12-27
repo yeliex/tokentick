@@ -71,11 +71,13 @@ public struct DeviceSyncService: Sendable {
     }
 
     func synchronizeLocal(codexHome: URL, directories: [String]?, codexExecutable: URL?,
+                          resolveAccount: UsageScanner.AccountResolver?,
                           onProgress: (@Sendable (ScanProgress) -> Void)?) async throws -> ScanReport {
         let device = RemoteDevice.local(root: codexHome)
         let result = try await CollectionScheduler.shared.run(key: store.databaseURL.standardizedFileURL.path + ":" + device.id) {
             try await withSource(device, codexExecutable: codexExecutable) { source in
-                try await collectSource(device, source: source, refreshMetadata: true, directories: directories, onProgress: onProgress)
+                try await collectSource(device, source: source, refreshMetadata: true, directories: directories,
+                                        localAccount: resolveAccount, onProgress: onProgress)
             }
         }
         guard let scan = result.scan else { throw DeviceSourceFailure.invalidResponse }
@@ -146,11 +148,13 @@ public struct DeviceSyncService: Sendable {
     }
 
     private func collectSource(_ device: RemoteDevice, source: any DeviceFileSource, refreshMetadata: Bool,
-        directories: [String]? = nil,
+        directories: [String]? = nil, localAccount: UsageScanner.AccountResolver? = nil,
         onProgress: (@Sendable (ScanProgress) -> Void)?) async throws -> DeviceSyncResult {
         let root = try await source.probe()
-        let resolveAccount: (@Sendable () async throws -> DeviceAccount)?
-        if let accountSource = source as? any DeviceAccountSource {
+        let resolveAccount: UsageScanner.AccountResolver?
+        if let localAccount {
+            resolveAccount = localAccount
+        } else if let accountSource = source as? any DeviceAccountSource {
             resolveAccount = {
                 let operation = device.id == "local" ? "sync.account_fallback" : "device.\(device.connection.kind).account_fallback"
                 let start = ProcessInfo.processInfo.systemUptime

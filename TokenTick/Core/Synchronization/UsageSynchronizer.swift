@@ -49,12 +49,16 @@ public struct UsageSynchronizer: Sendable {
             if scope == .all || scope == .api || scope == .remote {
                 onProgress?(SynchronizationProgress(stage: .api, scan: nil))
             }
+            // Only a full sync has both a live limits request and a local scan.
+            let account = scope == .all ? AsyncStream<(login: CodexLoginStamp, id: String?)>.makeStream() : nil
             try await withThrowingTaskGroup(of: SynchronizationReport.self) { group in
                 group.addTask {
+                    defer { account?.continuation.finish() }
                     var report = SynchronizationReport(scope: scope, startedAt: Date().timeIntervalSince1970)
                     if scope == .all || scope == .api || scope == .remote {
                         do {
                             let result = try await CodexAPIClient.synchronize(store: store, executable: codexExecutable, codexHome: codexHome,
+                                onAccountID: { login, id in account?.continuation.yield((login, id)) },
                                 onCurrentLimits: onCurrentLimits, onFailure: {
                                     if let onAPIFailure { await onAPIFailure() }
                                     else { await onCurrentLimits?(nil, nil) }
@@ -81,7 +85,19 @@ public struct UsageSynchronizer: Sendable {
                                                count: report.scan?.scannedFiles)
                         }
                         do {
-                            report.scan = try await LocalUsageScanner(store: store).scan(codexHome: codexHome, directories: localDirectories,
+                            var scanner = LocalUsageScanner(store: store)
+                            if let account {
+                                scanner.resolveAccount = {
+                                    var iterator = account.stream.makeAsyncIterator()
+                                    let identity = await iterator.next()
+                                    try Task.checkCancellation()
+                                    if let identity, identity.login != CodexLoginStamp(home: codexHome) {
+                                        throw CodexAPIError.accountChanged
+                                    }
+                                    return DeviceAccount(id: identity?.id, email: nil)
+                                }
+                            }
+                            report.scan = try await scanner.scan(codexHome: codexHome, directories: localDirectories,
                                 codexExecutable: codexExecutable) { progress in
                                 onProgress?(SynchronizationProgress(stage: .scanning, scan: progress))
                             }

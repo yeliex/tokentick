@@ -42,6 +42,7 @@ The built-in local source performs full log discovery at app startup and on manu
 ### Skydive activity
 
 - Use the same rules for local and remote collection, including Windows over SSH. Prefer recorded active seconds for each hour. Estimate uncovered hours from task events, and replace estimates when recorded time becomes available. Never add a cloud balance difference as missing activity.
+- Attribute new hours to the source device's confirmed Codex login. Keep earlier hours under their original account when the login changes.
 - In Recent conversations and the task list, show one **Skydive** entry per device per day in the selected statistics time zone. Use the existing device field and filters. Expose hourly time, its source, related task times and cost in details. Include Skydive in model usage and cost shares. It contributes no tokens, requests, conversations or token share.
 - Use full USD prices per active minute, prorated by the second. Default costs $2 and Fastest costs $20. Leave unknown speeds unpriced. Add the time charge once to both subscription and API totals, including weekly costs. Leave the individual API price empty.
 

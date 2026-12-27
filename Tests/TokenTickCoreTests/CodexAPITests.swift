@@ -185,6 +185,7 @@ struct CodexAPITests {
         try fixture.write("", to: "pause-first")
         let old = Task {
             try await CodexAPIClient.synchronize(store: fixture.store, executable: fixture.executable, codexHome: fixture.root,
+                onAccountID: { _, _ in Issue.record("Superseded accounts must not reach the scanner") },
                 onCurrentLimits: { _, _ in Issue.record("Superseded limits must not reach the display") })
         }
         defer { old.cancel() }
