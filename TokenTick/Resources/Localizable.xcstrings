@@ -6,6 +6,11 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "Skydive 活动时长" } }
       }
     },
+    "Skydive: %@": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Skydive %@" } }
+      }
+    },
     "Both estimates include Skydive at its per-minute list price, calculated by the second.": {
       "localizations": {
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "两种预估费用均包含 Skydive，按每分钟原价和活动秒数折算。" } }

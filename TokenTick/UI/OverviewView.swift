@@ -47,11 +47,25 @@ struct OverviewView: View {
                                 if report.source != .cloud {
                                     let requests = total.records.formatted()
                                     let conversations = report.conversationCount.formatted()
-                                    Text(report.source == .local
-                                         ? String(localized: "Requests: \(requests) · Conversations: \(conversations)")
-                                         : String(localized: "Recorded requests: \(requests) · Conversations: \(conversations)"))
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    let counts = report.source == .local
+                                        ? String(localized: "Requests: \(requests) · Conversations: \(conversations)")
+                                        : String(localized: "Recorded requests: \(requests) · Conversations: \(conversations)")
+                                    if let seconds = total.skydiveSeconds {
+                                        let activity = String(localized: "Skydive: \(UsageFormatting.duration(seconds))")
+                                        ViewThatFits(in: .horizontal) {
+                                            Text(counts + " · " + activity)
+                                            Text(counts + "\n" + activity)
+                                        }.font(.caption).foregroundStyle(.secondary)
+                                    } else {
+                                        Text(counts).font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        } else if let seconds = total.skydiveSeconds {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(String(localized: "Skydive activity")).font(.callout).foregroundStyle(.secondary)
+                                Text(UsageFormatting.duration(seconds)).font(.system(size: 34, weight: .semibold))
+                                    .monospacedDigit().textSelection(.enabled)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                         if report.source != .cloud || total.knownAmountNanoUSD != nil {
